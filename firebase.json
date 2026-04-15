@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "database": "production-db",
+    "rules": "firestore.rules"
+  }
+}

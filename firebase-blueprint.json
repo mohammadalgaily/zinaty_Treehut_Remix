@@ -1,0 +1,121 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the platform",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "User ID" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "editor"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "BrandSettings": {
+      "title": "Brand Settings",
+      "description": "Brand guidelines and assets for a user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "guidelinesText": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "colors": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "fonts": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "A product available for content generation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "authorId": { "type": "string" }
+      },
+      "required": ["name", "description", "createdAt", "authorId"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "A bulk content generation request",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "productIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "platforms": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "reviewPrompts": { "type": "boolean" },
+        "startDate": { "type": "string", "format": "date-time" },
+        "endDate": { "type": "string", "format": "date-time" },
+        "numberOfPosts": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "reviewing_prompts", "generating", "completed", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "authorId": { "type": "string" }
+      },
+      "required": ["name", "productIds", "platforms", "reviewPrompts", "startDate", "endDate", "numberOfPosts", "status", "createdAt", "authorId"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "An individual generated post",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "productId": { "type": "string" },
+        "platform": { "type": "string" },
+        "idea": { "type": "string" },
+        "scenario": { "type": "string" },
+        "script": { "type": "string" },
+        "imagePrompt": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "scheduledDate": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["draft", "approved", "published", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "authorId": { "type": "string" }
+      },
+      "required": ["campaignId", "productId", "platform", "status", "createdAt", "authorId"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles"
+    },
+    "/brandSettings/{userId}": {
+      "schema": { "$ref": "#/entities/BrandSettings" },
+      "description": "Brand guidelines"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Products for content generation"
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Bulk generation campaigns"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Generated posts"
+    }
+  }
+}

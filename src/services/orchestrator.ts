@@ -1,0 +1,224 @@
+import { GoogleGenAI } from '@google/genai';
+import { generatePostContent, generateImage, generateVideo, generateSchedule } from '../lib/gemini';
+import { db, auth } from '../lib/firebase';
+import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
+
+export interface OrchestrationContext {
+  campaignId: string;
+  products: any[];
+  platforms: string[];
+  numPosts: number;
+  aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9";
+  brandGuidelines: string;
+  reviewPrompts: boolean;
+  startDate?: string;
+  endDate?: string;
+  onProgress: (progress: { current: number; total: number; status: string }) => void;
+  onPromptsGenerated?: (prompts: any[]) => void;
+}
+
+// Agent 1: Content Strategist (Generates Prompts)
+export const contentAgent = async (context: OrchestrationContext) => {
+  const { products, platforms, numPosts, brandGuidelines, onProgress } = context;
+  const prompts = [];
+  let current = 0;
+  const total = products.length * numPosts;
+  let lastError = null;
+  const recentDimensions: string[] = [];
+
+  for (const product of products) {
+    for (let i = 0; i < numPosts; i++) {
+      current++;
+      onProgress({ current, total, status: `جاري توليد أفكار للمنتج ${product.name}...` });
+      
+      try {
+        const content = await generatePostContent(
+          product.name, 
+          product.description, 
+          platforms, 
+          brandGuidelines,
+          product.category,
+          recentDimensions.length > 0 ? JSON.stringify(recentDimensions) : 'none'
+        );
+        
+        if (content.dimension) {
+          recentDimensions.push(content.dimension);
+          // Keep only the last 5 dimensions to ensure rotation without running out of options
+          if (recentDimensions.length > 5) {
+            recentDimensions.shift();
+          }
+        }
+
+        prompts.push({
+          id: `temp-${Date.now()}-${Math.random()}`,
+          productId: product.id,
+          productName: product.name,
+          platform: platforms.join(', '),
+          productImage: product.imageUrls?.[0] || product.imageUrl || undefined,
+          ...content
+        });
+      } catch (error: any) {
+        console.error("Content Agent Error:", error);
+        lastError = error;
+      }
+    }
+  }
+
+  if (prompts.length === 0 && lastError) {
+    throw lastError;
+  }
+
+  return prompts;
+};
+
+// Agent 2: Media Creator (Generates Images/Videos)
+export const mediaAgent = async (prompts: any[], context: OrchestrationContext) => {
+  const { campaignId, aspectRatio, onProgress } = context;
+  const createdPosts = [];
+  let current = 0;
+  const total = prompts.length;
+
+  for (const prompt of prompts) {
+    current++;
+    onProgress({ current, total, status: `جاري توليد الوسائط للمنشور ${current} من ${total}...` });
+    
+    const postType = prompt.type || (/(TikTok|Snapchat|Instagram|YouTube)/i.test(prompt.platform) ? 'video' : 'image');
+    let mediaUrl = '';
+    let status = 'draft';
+    
+    try {
+      // Always generate image first (it serves as the final image or the starting frame for video)
+      mediaUrl = await generateImage(prompt.imagePrompt, aspectRatio, prompt.productImage);
+    } catch (error) {
+      console.error("Media Agent Error:", error);
+      status = 'failed';
+    }
+
+    try {
+      const postRef = await addDoc(collection(db, 'posts'), {
+        campaignId,
+        productId: prompt.productId,
+        platform: prompt.platform,
+        type: postType,
+        idea: prompt.idea,
+        scenario: prompt.scenario || '',
+        script: prompt.script || '',
+        imagePrompt: prompt.imagePrompt,
+        videoPrompt: prompt.videoPrompt || '',
+        imageUrl: mediaUrl,
+        videoUrl: '',
+        videoStatus: postType === 'video' ? 'pending' : null,
+        status: status,
+        createdAt: new Date().toISOString(),
+        authorId: auth.currentUser?.uid
+      });
+
+      createdPosts.push({ ...prompt, id: postRef.id, type: postType, status });
+    } catch (dbError: any) {
+      console.error("Error saving post to DB:", dbError);
+      if (dbError.message?.includes('quota') || dbError.code === 'resource-exhausted' || dbError.message?.includes('resource-exhausted')) {
+        throw new Error("تجاوزت الحد اليومي لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً أو ترقية خطة Firebase.");
+      }
+    }
+  }
+  return createdPosts;
+};
+
+// Agent 3: Scheduling Manager (Generates Schedule)
+export const schedulingAgent = async (posts: any[], platforms: string[], context: OrchestrationContext) => {
+  const { onProgress } = context;
+  const successfulPosts = posts.filter(p => p.status !== 'failed');
+  
+  if (successfulPosts.length === 0) {
+    console.log("No successful posts to schedule.");
+    return true;
+  }
+  
+  onProgress({ current: successfulPosts.length, total: successfulPosts.length, status: 'جاري جدولة المنشورات بالذكاء الاصطناعي...' });
+  
+  try {
+    const schedule = await generateSchedule(successfulPosts, platforms, context.startDate, context.endDate);
+    for (const item of schedule) {
+      try {
+        await updateDoc(doc(db, 'posts', item.postId), {
+          scheduledDate: item.scheduledDate,
+          status: 'scheduled'
+        });
+      } catch (dbError: any) {
+        console.error("Error updating post schedule in DB:", dbError);
+        if (dbError.message?.includes('quota') || dbError.code === 'resource-exhausted' || dbError.message?.includes('resource-exhausted')) {
+          throw new Error("تجاوزت الحد اليومي لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً أو ترقية خطة Firebase.");
+        }
+      }
+    }
+    return true;
+  } catch (error) {
+    console.error("Scheduling Agent Error:", error);
+    return false;
+  }
+};
+
+// The Orchestrator
+export const runOrchestrator = async (context: OrchestrationContext) => {
+  const { campaignId, reviewPrompts, onPromptsGenerated } = context;
+  
+  try {
+    // Step 1: Content Generation
+    const prompts = await contentAgent(context);
+    
+    if (reviewPrompts && onPromptsGenerated) {
+      // Pause for human review
+      onPromptsGenerated(prompts);
+      return { status: 'paused_for_review', prompts };
+    }
+
+    // Step 2: Media Generation
+    const createdPosts = await mediaAgent(prompts, context);
+
+    // Step 3: Scheduling
+    if (createdPosts.length > 0) {
+      await schedulingAgent(createdPosts, context.platforms, context);
+    }
+
+    // Finalize Campaign
+    try {
+      await updateDoc(doc(db, 'campaigns', campaignId), { status: 'completed' });
+    } catch (dbError: any) {
+      console.error("Error finalizing campaign:", dbError);
+    }
+    return { status: 'completed' };
+
+  } catch (error) {
+    console.error("Orchestrator Error:", error);
+    try {
+      await updateDoc(doc(db, 'campaigns', campaignId), { status: 'failed' });
+    } catch (e) {}
+    throw error;
+  }
+};
+
+export const resumeOrchestrator = async (prompts: any[], context: OrchestrationContext) => {
+  try {
+    // Step 2: Media Generation
+    const createdPosts = await mediaAgent(prompts, context);
+
+    // Step 3: Scheduling
+    if (createdPosts.length > 0) {
+      await schedulingAgent(createdPosts, context.platforms, context);
+    }
+
+    // Finalize Campaign
+    try {
+      await updateDoc(doc(db, 'campaigns', context.campaignId), { status: 'completed' });
+    } catch (dbError: any) {
+      console.error("Error finalizing campaign:", dbError);
+    }
+    return { status: 'completed' };
+  } catch (error) {
+    console.error("Orchestrator Resume Error:", error);
+    try {
+      await updateDoc(doc(db, 'campaigns', context.campaignId), { status: 'failed' });
+    } catch (e) {}
+    throw error;
+  }
+};
