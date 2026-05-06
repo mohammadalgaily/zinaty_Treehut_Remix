@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { collection, query, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { Plus, Trash2, Image as ImageIcon, X, Upload, Edit } from 'lucide-react';
+import { Plus, Trash2, Image as ImageIcon, X, Upload, Edit, Star } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface Product {
@@ -172,6 +172,18 @@ export default function Products() {
     }
   };
 
+  const setPrimaryImage = (index: number) => {
+    if (index === 0) return; // Already primary
+    setFormData(prev => {
+      const newUrls = [...prev.imageUrls];
+      const selectedUrl = newUrls[index];
+      // Move selected to front
+      newUrls.splice(index, 1);
+      newUrls.unshift(selectedUrl);
+      return { ...prev, imageUrls: newUrls };
+    });
+  };
+
   const removeImage = (index: number) => {
     setFormData(prev => ({
       ...prev,
@@ -257,19 +269,39 @@ export default function Products() {
                 </div>
 
                 <div className="space-y-4">
-                  <label className="block text-sm font-medium text-slate-700 mb-1">صور المنتج (الحد الأقصى 10)</label>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">صور المنتج (الحد الأقصى 10) - الصورة الأولى تستخدم كصورة مرجعية</label>
                   
                   <div className="grid grid-cols-3 gap-3">
                     {formData.imageUrls.map((url, idx) => (
                       <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 group">
                         <img src={url} alt={`Product ${idx}`} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => removeImage(idx)}
-                          className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-md opacity-0 group-hover:opacity-100 transition-opacity"
-                        >
-                          <X size={14} />
-                        </button>
+                        
+                        {idx === 0 && (
+                          <div className="absolute top-1 left-1 bg-yellow-400 text-white text-[10px] px-1.5 py-0.5 rounded shadow-sm font-bold z-10">
+                            أساسية
+                          </div>
+                        )}
+                        
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                          {idx !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setPrimaryImage(idx)}
+                              className="p-1.5 bg-yellow-400 text-white rounded-md hover:bg-yellow-500 transition-colors"
+                              title="تعيين كصورة أساسية (Start Frame)"
+                            >
+                              <Star size={16} fill="currentColor" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeImage(idx)}
+                            className="p-1.5 bg-red-500 text-white rounded-md hover:bg-red-600 transition-colors"
+                            title="حذف الصورة"
+                          >
+                            <X size={16} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                     

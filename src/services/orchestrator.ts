@@ -11,6 +11,8 @@ export interface OrchestrationContext {
   aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9";
   brandGuidelines: string;
   reviewPrompts: boolean;
+  engine?: 'standard' | 'seedance';
+  videoModel?: 'veo3.1' | 'seedance2.0';
   startDate?: string;
   endDate?: string;
   onProgress: (progress: { current: number; total: number; status: string }) => void;
@@ -71,6 +73,46 @@ export const contentAgent = async (context: OrchestrationContext) => {
   return prompts;
 };
 
+// Seedance 2.0 Director (Alternative path to Content Agent)
+import { generateSeedancePrompts } from '../lib/gemini';
+
+export const seedanceDirector = async (context: OrchestrationContext) => {
+  const { products, platforms, numPosts, onProgress } = context;
+  const prompts = [];
+  let current = 0;
+  const total = products.length * numPosts;
+  let lastError = null;
+
+  for (const product of products) {
+    for (let i = 0; i < numPosts; i++) {
+      current++;
+      onProgress({ current, total, status: `إنشاء عبر Seedance 2.0 للمنتج ${product.name}...` });
+      
+      try {
+        const content = await generateSeedancePrompts(product.name, product.description);
+        
+        prompts.push({
+          id: `temp-${Date.now()}-${Math.random()}`,
+          productId: product.id,
+          productName: product.name,
+          platform: platforms.join(', '),
+          productImage: product.imageUrls?.[0] || product.imageUrl || undefined,
+          ...content
+        });
+      } catch (error: any) {
+        console.error("Seedance Director Error:", error);
+        lastError = error;
+      }
+    }
+  }
+
+  if (prompts.length === 0 && lastError) {
+    throw lastError;
+  }
+
+  return prompts;
+};
+
 // Agent 2: Media Creator (Generates Images/Videos)
 export const mediaAgent = async (prompts: any[], context: OrchestrationContext) => {
   const { campaignId, aspectRatio, onProgress } = context;
@@ -82,7 +124,7 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
     current++;
     onProgress({ current, total, status: `جاري توليد الوسائط للمنشور ${current} من ${total}...` });
     
-    const postType = prompt.type || (/(TikTok|Snapchat|Instagram|YouTube)/i.test(prompt.platform) ? 'video' : 'image');
+    const postType = prompt.videoPrompt ? 'video' : 'image';
     let mediaUrl = '';
     let status = 'draft';
     
@@ -105,6 +147,7 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
         script: prompt.script || '',
         imagePrompt: prompt.imagePrompt,
         videoPrompt: prompt.videoPrompt || '',
+        videoModel: context.videoModel || 'veo3.1',
         imageUrl: mediaUrl,
         videoUrl: '',
         videoStatus: postType === 'video' ? 'pending' : null,
@@ -164,7 +207,12 @@ export const runOrchestrator = async (context: OrchestrationContext) => {
   
   try {
     // Step 1: Content Generation
-    const prompts = await contentAgent(context);
+    let prompts;
+    if (context.engine === 'seedance') {
+      prompts = await seedanceDirector(context);
+    } else {
+      prompts = await contentAgent(context);
+    }
     
     if (reviewPrompts && onPromptsGenerated) {
       // Pause for human review

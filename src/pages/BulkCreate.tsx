@@ -30,9 +30,10 @@ export default function BulkCreate() {
   const [step, setStep] = useState(1);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
-  const [numPosts, setNumPosts] = useState(5);
-  const [aspectRatio, setAspectRatio] = useState<"1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9">("9:16");
-  const [platforms, setPlatforms] = useState<string[]>(['Instagram', 'TikTok']);
+  const [numPosts, setNumPosts] = useState(3);
+  const [aspectRatio, setAspectRatio] = useState<"1:1" | "9:16" | "16:9">("9:16");
+  const [productionEngine, setProductionEngine] = useState<'standard' | 'seedance'>('seedance');
+  const [videoModel, setVideoModel] = useState<'veo3.1' | 'seedance2.0'>('veo3.1');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [reviewPrompts, setReviewPrompts] = useState(true);
   const [brandGuidelines, setBrandGuidelines] = useState('');
@@ -84,10 +85,6 @@ export default function BulkCreate() {
       if (parsed.numPosts) {
         setNumPosts(parsed.numPosts);
         aiResponse += `- عدد المنشورات: ${parsed.numPosts}\n`;
-      }
-      if (parsed.platforms && parsed.platforms.length > 0) {
-        setPlatforms(parsed.platforms);
-        aiResponse += `- المنصات: ${parsed.platforms.join('، ')}\n`;
       }
       if (parsed.aspectRatio) {
         setAspectRatio(parsed.aspectRatio);
@@ -202,14 +199,8 @@ export default function BulkCreate() {
     );
   };
 
-  const togglePlatform = (platform: string) => {
-    setPlatforms(prev => 
-      prev.includes(platform) ? prev.filter(p => p !== platform) : [...prev, platform]
-    );
-  };
-
   const handleGeneratePrompts = async () => {
-    if (!auth.currentUser || selectedProducts.length === 0 || platforms.length === 0) return;
+    if (!auth.currentUser || selectedProducts.length === 0) return;
     
     setIsGenerating(true);
     setStep(3); // Move to loading/review step
@@ -220,7 +211,7 @@ export default function BulkCreate() {
       const campRef = await addDoc(collection(db, 'campaigns'), {
         name: `حملة ${new Date().toLocaleDateString('ar-SA')}`,
         productIds: selectedProducts,
-        platforms,
+        platforms: [aspectRatio],
         reviewPrompts,
         startDate: dateRange.start || new Date().toISOString(),
         endDate: dateRange.end || new Date(Date.now() + 14*24*60*60*1000).toISOString(),
@@ -238,9 +229,11 @@ export default function BulkCreate() {
       const context: OrchestrationContext = {
         campaignId: campId,
         products: selectedProdsData,
-        platforms,
+        platforms: [aspectRatio],
         numPosts,
         aspectRatio,
+        engine: productionEngine,
+        videoModel: videoModel,
         brandGuidelines,
         reviewPrompts,
         startDate: dateRange.start || new Date().toISOString(),
@@ -279,9 +272,11 @@ export default function BulkCreate() {
       const context: OrchestrationContext = {
         campaignId: campId,
         products: selectedProdsData,
-        platforms,
+        platforms: [aspectRatio],
         numPosts,
         aspectRatio,
+        engine: productionEngine,
+        videoModel: videoModel,
         brandGuidelines,
         reviewPrompts,
         onProgress: setProgress
@@ -456,32 +451,58 @@ export default function BulkCreate() {
                       className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                     >
                       <option value="9:16">9:16 (تيك توك، ريلز، سناب شات)</option>
-                      <option value="16:9">16:9 (يوتيوب)</option>
                       <option value="1:1">1:1 (إنستجرام بوست)</option>
-                      <option value="3:4">3:4 (إنستجرام بورتريه)</option>
-                      <option value="4:3">4:3 (تويتر/X)</option>
+                      <option value="16:9">16:9 (يوتيوب بالعرض)</option>
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-2">محرك الإنتاج الذكي</label>
+                    <select
+                      value={productionEngine}
+                      onChange={(e) => setProductionEngine(e.target.value as 'standard' | 'seedance')}
+                      className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                    >
+                      <option value="standard">الافتراضي (Orchestrator)</option>
+                      <option value="seedance">الإنتاج الموجه (المسار المخصص)</option>
+                    </select>
+
+                    {productionEngine === 'seedance' && (
+                      <div className="mt-4 p-4 bg-emerald-50 rounded-xl border border-emerald-100">
+                        <label className="block text-sm font-medium text-emerald-900 mb-3">نموذج توليد الفيديو</label>
+                        <div className="space-y-3">
+                          <label className="flex items-center gap-3 cursor-pointer">
+                            <input 
+                              type="radio" 
+                              name="videoModel"
+                              value="veo3.1"
+                              checked={videoModel === 'veo3.1'}
+                              onChange={(e) => setVideoModel('veo3.1')}
+                              className="w-4 h-4 text-emerald-600 border-slate-300 focus:ring-emerald-500"
+                            />
+                            <span className="text-sm text-slate-800">Veo 3.1 (الافتراضي)</span>
+                          </label>
+                          <label className="flex items-center gap-3 cursor-pointer">
+                            <input 
+                              type="radio" 
+                              name="videoModel"
+                              value="seedance2.0"
+                              checked={videoModel === 'seedance2.0'}
+                              onChange={(e) => setVideoModel('seedance2.0')}
+                              className="w-4 h-4 text-emerald-600 border-slate-300 focus:ring-emerald-500"
+                            />
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm text-slate-800">Seedance 2.0 (عبر Fal AI)</span>
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-blue-100 text-blue-700 rounded-full">جديد</span>
+                            </div>
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <div className="space-y-6">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-2">المنصات المستهدفة</label>
-                    <div className="flex gap-4">
-                      {['Instagram', 'TikTok', 'Snapchat'].map(platform => (
-                        <label key={platform} className="flex items-center gap-2 cursor-pointer">
-                          <input 
-                            type="checkbox" 
-                            checked={platforms.includes(platform)}
-                            onChange={() => togglePlatform(platform)}
-                            className="w-5 h-5 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500"
-                          />
-                          <span className="text-slate-700">{platform}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
                     <label className="flex items-center gap-3 cursor-pointer">
                       <input 
@@ -538,7 +559,6 @@ export default function BulkCreate() {
                   </button>
                   <button
                     onClick={handleGeneratePrompts}
-                    disabled={platforms.length === 0}
                     className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-8 py-3 rounded-xl font-bold transition-colors shadow-lg shadow-emerald-600/30"
                   >
                     <Wand2 size={20} />

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { collection, query, getDocs, orderBy, where, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, getDocs, orderBy, where, deleteDoc, doc, updateDoc, addDoc, getDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { generateVideo } from '../lib/gemini';
+import { generateVideo, generateImage } from '../lib/gemini';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Filter, Calendar as CalendarIcon, MoreVertical, Trash2, Edit3, ExternalLink, Image as ImageIcon, Video, Play, Pause, RefreshCw, Loader2, Wand2 } from 'lucide-react';
+import { Search, Filter, Calendar as CalendarIcon, MoreVertical, Trash2, Edit3, ExternalLink, Image as ImageIcon, Video, Play, Pause, RefreshCw, Loader2, Wand2, Download, CheckSquare } from 'lucide-react';
 import VideoPlayer from '../components/VideoPlayer';
 
 interface Post {
@@ -20,6 +20,7 @@ interface Post {
   videoPrompt?: string;
   videoUrl?: string;
   videoStatus?: 'pending' | 'generating' | 'completed' | 'failed';
+  videoModel?: 'veo3.1' | 'seedance2.0';
   status: 'draft' | 'scheduled' | 'published' | 'failed';
   scheduledDate?: string;
   createdAt: string;
@@ -34,12 +35,15 @@ export default function ContentLibrary() {
   const [filterType, setFilterType] = useState<string>('all');
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
 
-  const [editingPost, setEditingPost] = useState<Post | null>(null);
+  const [editingItem, setEditingItem] = useState<LibraryItem | null>(null);
   const [reschedulingPost, setReschedulingPost] = useState<Post | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
   const [newDate, setNewDate] = useState('');
   const [generatingVideoId, setGeneratingVideoId] = useState<string | null>(null);
+  const [isRegenerating, setIsRegenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedPosts, setSelectedPosts] = useState<string[]>([]);
+  const [isDownloading, setIsDownloading] = useState(false);
 
   const fetchPosts = async () => {
     if (!auth.currentUser) return;
@@ -136,17 +140,51 @@ export default function ContentLibrary() {
   };
 
   const handleUpdatePost = async () => {
-    if (!editingPost) return;
+    if (!editingItem) return;
+    
+    setIsRegenerating(true);
     try {
-      await updateDoc(doc(db, 'posts', editingPost.id), {
-        idea: editingPost.idea,
-        script: editingPost.script,
-        scenario: editingPost.scenario
-      });
-      setPosts(posts.map(p => p.id === editingPost.id ? editingPost : p));
-      setEditingPost(null);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `posts/${editingPost.id}`);
+      const newPostData = { ...editingItem.post };
+      delete (newPostData as any).id;
+      newPostData.createdAt = new Date().toISOString();
+      
+      // We assume editingItem is bound to input changes in the modal by modifying editingItem.post directly in state.
+      
+      if (editingItem.mediaType === 'image') {
+        let referenceImageBase64 = undefined;
+        if (editingItem.post.productId) {
+          const productDoc = await getDoc(doc(db, 'products', editingItem.post.productId));
+          if (productDoc.exists()) {
+            const productData = productDoc.data();
+            referenceImageBase64 = productData.imageUrls?.[0] || productData.imageUrl;
+          }
+        }
+
+        const newImageUrl = await generateImage(editingItem.post.imagePrompt || '', editingItem.post.platform as any, referenceImageBase64);
+        newPostData.imageUrl = newImageUrl;
+        newPostData.videoStatus = 'pending';
+        delete newPostData.videoUrl;
+        
+        const docRef = await addDoc(collection(db, 'posts'), newPostData);
+        const newPost = { id: docRef.id, ...newPostData };
+        setPosts([newPost, ...posts]);
+      } else {
+        newPostData.videoStatus = 'generating';
+        delete newPostData.videoUrl;
+        
+        const docRef = await addDoc(collection(db, 'posts'), newPostData);
+        const newPost = { id: docRef.id, ...newPostData };
+        setPosts([newPost, ...posts]);
+        
+        handleGenerateVideo(newPost);
+      }
+
+      setEditingItem(null);
+    } catch (error: any) {
+      console.error(error);
+      alert(error.message || "حدث خطأ أثناء إعادة التوليد.");
+    } finally {
+      setIsRegenerating(false);
     }
   };
 
@@ -176,7 +214,7 @@ export default function ContentLibrary() {
       await updateDoc(doc(db, 'posts', post.id), { videoStatus: 'generating' });
       setPosts(posts.map(p => p.id === post.id ? { ...p, videoStatus: 'generating' } : p));
       
-      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16");
+      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16", 3, (post.videoModel as 'veo3.1' | 'seedance2.0') || 'veo3.1');
       
       await updateDoc(doc(db, 'posts', post.id), { 
         videoUrl, 
@@ -201,6 +239,84 @@ export default function ContentLibrary() {
     }
   };
 
+  const handleDownload = async (item: LibraryItem) => {
+    const url = item.mediaType === 'video' ? item.post.videoUrl : item.post.imageUrl;
+    if (!url) {
+      alert('لا يوجد وسائط للتحميل');
+      return;
+    }
+    
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      
+      link.download = `media-${item.post.id}.${item.mediaType === 'video' ? 'mp4' : 'jpg'}`;
+      
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(downloadUrl);
+    } catch (error) {
+      console.error("Download failed:", error);
+      // Fallback to opening in new tab if CORS prevents blob download
+      window.open(url, '_blank');
+    }
+  };
+
+  const handleBulkDownload = async () => {
+    if (selectedPosts.length === 0) return;
+    setIsDownloading(true);
+    const itemsToDownload = libraryItems.filter(item => selectedPosts.includes(item.id));
+    
+    for (const item of itemsToDownload) {
+      await handleDownload(item);
+      // Small delay to prevent browser blocking multiple downloads
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    
+    setSelectedPosts([]);
+    setIsDownloading(false);
+  };
+
+  const togglePostSelection = (itemId: string) => {
+    if (selectedPosts.includes(itemId)) {
+      setSelectedPosts(selectedPosts.filter(id => id !== itemId));
+    } else {
+      setSelectedPosts([...selectedPosts, itemId]);
+    }
+  };
+
+  type LibraryItem = {
+    id: string;
+    post: Post;
+    mediaType: 'image' | 'video';
+  };
+
+  const libraryItems: LibraryItem[] = filteredPosts.flatMap(post => {
+    const items: LibraryItem[] = [];
+    
+    // Always add the image item
+    items.push({ id: `${post.id}-image`, post, mediaType: 'image' });
+    
+    // If it's a video post and has a status other than pending, add the video item
+    if (post.type === 'video' && post.videoStatus && post.videoStatus !== 'pending') {
+      items.push({ id: `${post.id}-video`, post, mediaType: 'video' });
+    }
+    
+    return items;
+  });
+
+  const toggleAllSelection = () => {
+    if (selectedPosts.length === libraryItems.length) {
+      setSelectedPosts([]);
+    } else {
+      setSelectedPosts(libraryItems.map(item => item.id));
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto space-y-8" dir="rtl">
       <div className="flex justify-between items-end">
@@ -208,13 +324,25 @@ export default function ContentLibrary() {
           <h1 className="text-3xl font-bold text-slate-900 tracking-tight">مكتبة المحتوى</h1>
           <p className="text-slate-500 mt-2">إدارة جميع المنشورات والوسائط التي تم إنشاؤها</p>
         </div>
-        <button 
-          onClick={fetchPosts}
-          className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-xl font-medium hover:bg-slate-50 transition-colors"
-        >
-          <RefreshCw size={18} />
-          <span>تحديث</span>
-        </button>
+        <div className="flex items-center gap-3">
+          {selectedPosts.length > 0 && (
+            <button 
+              onClick={handleBulkDownload}
+              disabled={isDownloading}
+              className="flex items-center gap-2 bg-emerald-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            >
+              {isDownloading ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
+              <span>تحميل المحدد ({selectedPosts.length})</span>
+            </button>
+          )}
+          <button 
+            onClick={fetchPosts}
+            className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-xl font-medium hover:bg-slate-50 transition-colors"
+          >
+            <RefreshCw size={18} />
+            <span>تحديث</span>
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
@@ -240,6 +368,13 @@ export default function ContentLibrary() {
         </div>
         
         <div className="flex items-center gap-3 w-full md:w-auto overflow-x-auto pb-2 md:pb-0">
+          <button
+            onClick={toggleAllSelection}
+            className="flex items-center gap-2 bg-slate-50 border border-slate-200 text-slate-700 px-3 py-1.5 rounded-xl text-sm font-medium hover:bg-slate-100 transition-colors shrink-0"
+          >
+            <CheckSquare size={16} className={selectedPosts.length === filteredPosts.length && filteredPosts.length > 0 ? "text-emerald-600" : "text-slate-400"} />
+            <span>تحديد الكل</span>
+          </button>
           <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 shrink-0">
             <Filter size={16} className="text-slate-400" />
             <select 
@@ -247,10 +382,10 @@ export default function ContentLibrary() {
               onChange={(e) => setFilterPlatform(e.target.value)}
               className="bg-transparent border-none text-sm font-medium text-slate-700 outline-none cursor-pointer"
             >
-              <option value="all">كل المنصات</option>
-              <option value="Instagram">إنستجرام</option>
-              <option value="TikTok">تيك توك</option>
-              <option value="Snapchat">سناب شات</option>
+              <option value="all">كل الأبعاد</option>
+              <option value="9:16">9:16 (عامودي)</option>
+              <option value="1:1">1:1 (مربع)</option>
+              <option value="16:9">16:9 (أفقي)</option>
             </select>
           </div>
           
@@ -297,22 +432,70 @@ export default function ContentLibrary() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           <AnimatePresence>
-            {filteredPosts.map((post) => (
+            {libraryItems.map((item) => {
+              const { id, post, mediaType } = item;
+              return (
               <motion.div
                 layout
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
-                key={post.id}
+                key={id}
                 className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-all group"
               >
                 {/* Media Preview */}
                 <div className="relative aspect-[4/5] bg-slate-100 overflow-hidden">
-                  {post.type === 'video' && post.videoUrl ? (
-                    <VideoPlayer 
-                      src={post.videoUrl} 
-                      className="w-full h-full object-cover"
+                  <div className="absolute top-3 right-3 z-20">
+                    <input 
+                      type="checkbox" 
+                      checked={selectedPosts.includes(id)}
+                      onChange={() => togglePostSelection(id)}
+                      className="w-5 h-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shadow-sm"
                     />
+                  </div>
+                  
+                  {mediaType === 'video' ? (
+                    <div className="relative w-full h-full bg-slate-900 flex flex-col items-center justify-center text-center p-4">
+                      {post.videoStatus === 'generating' || generatingVideoId === post.id ? (
+                        <>
+                          <Loader2 className="animate-spin text-emerald-500 mb-3" size={32} />
+                          <span className="text-white font-medium text-sm">جاري توليد الفيديو...</span>
+                          <span className="text-slate-400 text-xs mt-2">قد يستغرق هذا بضع دقائق</span>
+                        </>
+                      ) : post.videoStatus === 'completed' && post.videoUrl ? (
+                        <VideoPlayer 
+                          src={post.videoUrl} 
+                          className="w-full h-full object-cover absolute inset-0"
+                        />
+                      ) : post.videoStatus === 'failed' ? (
+                        <>
+                          <div className="w-12 h-12 bg-red-500/20 rounded-full flex items-center justify-center mb-3">
+                            <Wand2 className="text-red-400" size={24} />
+                          </div>
+                          <span className="text-white font-medium text-sm mb-2">فشل توليد الفيديو</span>
+                          <button 
+                            onClick={() => handleGenerateVideo(post)}
+                            className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-xl text-sm font-medium transition-colors"
+                          >
+                            إعادة المحاولة
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <div className="w-12 h-12 bg-white/10 rounded-full flex items-center justify-center mb-3">
+                            <Video className="text-white/70" size={24} />
+                          </div>
+                          <span className="text-white font-medium text-sm mb-3">فيديو جاهز للتوليد</span>
+                          <button 
+                            onClick={() => handleGenerateVideo(post)}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2"
+                          >
+                            <Wand2 size={16} />
+                            توليد الآن
+                          </button>
+                        </>
+                      )}
+                    </div>
                   ) : post.imageUrl ? (
                     <div className="relative w-full h-full">
                       <img 
@@ -321,52 +504,25 @@ export default function ContentLibrary() {
                         className="w-full h-full object-cover"
                         referrerPolicy="no-referrer"
                       />
-                      {post.type === 'video' && (
-                        <div className="absolute inset-0 bg-slate-900/40 flex flex-col items-center justify-center p-4 text-center">
-                          {post.videoStatus === 'generating' ? (
-                            generatingVideoId === post.id ? (
-                              <>
-                                <Loader2 className="animate-spin text-white mb-2" size={32} />
-                                <span className="text-white font-medium text-sm">جاري توليد الفيديو...</span>
-                              </>
-                            ) : (
-                              <>
-                                <Loader2 className="text-white/50 mb-2" size={32} />
-                                <span className="text-white/80 font-medium text-sm mb-3">توليد معلق</span>
-                                <button 
-                                  onClick={() => handleGenerateVideo(post)}
-                                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-medium text-sm flex items-center gap-2 transition-colors shadow-lg"
-                                >
-                                  <RefreshCw size={16} />
-                                  إعادة المحاولة
-                                </button>
-                              </>
-                            )
-                          ) : (
-                            <>
-                              <Video className="text-white/80 mb-3" size={32} />
-                              <button 
-                                onClick={() => handleGenerateVideo(post)}
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-medium text-sm flex items-center gap-2 transition-colors shadow-lg"
-                              >
-                                <Wand2 size={16} />
-                                توليد الفيديو
-                              </button>
-                              {post.videoStatus === 'failed' && (
-                                <span className="text-red-300 text-xs mt-2 font-medium bg-red-900/50 px-2 py-1 rounded">فشل التوليد، حاول مجدداً</span>
-                              )}
-                            </>
-                          )}
+                      {post.videoPrompt && post.videoStatus === 'pending' && (
+                        <div className="absolute bottom-4 left-0 right-0 flex justify-center z-20">
+                          <button
+                            onClick={() => handleGenerateVideo(post)}
+                            className="bg-black/50 hover:bg-black/70 backdrop-blur-md text-white px-5 py-2 rounded-full text-sm font-medium transition-all flex items-center gap-2 border border-white/20 shadow-lg"
+                          >
+                            <Play size={14} className="fill-white" />
+                            توليد الفيديو
+                          </button>
                         </div>
                       )}
                     </div>
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-slate-400">
-                      {post.type === 'video' ? <Video size={48} /> : <ImageIcon size={48} />}
+                      <ImageIcon size={48} />
                     </div>
                   )}
                   
-                  <div className="absolute top-3 right-3 flex gap-2">
+                  <div className="absolute top-3 right-10 flex gap-2 z-10">
                     <span className="bg-white/90 backdrop-blur-sm text-slate-800 text-xs font-bold px-2.5 py-1 rounded-lg shadow-sm">
                       {post.platform}
                     </span>
@@ -380,33 +536,39 @@ export default function ContentLibrary() {
                   </div>
 
                   {/* Context Menu */}
-                  <div className="absolute top-3 left-3">
+                  <div className="absolute top-3 left-3 z-20">
                     <button 
-                      onClick={() => setActiveMenu(activeMenu === post.id ? null : post.id)}
+                      onClick={() => setActiveMenu(activeMenu === id ? null : id)}
                       className="w-8 h-8 bg-white/90 backdrop-blur-sm rounded-lg flex items-center justify-center text-slate-700 hover:bg-white shadow-sm transition-colors"
                     >
                       <MoreVertical size={16} />
                     </button>
                     
                     <AnimatePresence>
-                      {activeMenu === post.id && (
+                      {activeMenu === id && (
                         <motion.div 
                           initial={{ opacity: 0, y: -10 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -10 }}
-                          className="absolute left-0 top-10 w-40 bg-white rounded-xl shadow-xl border border-slate-100 py-1 z-10"
+                          className="absolute left-0 top-10 w-40 bg-white rounded-xl shadow-xl border border-slate-100 py-1 z-30"
                         >
                           <button 
-                            onClick={() => { setEditingPost(post); setActiveMenu(null); }}
+                            onClick={() => { setEditingItem(item); setActiveMenu(null); }}
                             className="w-full px-4 py-2 text-right text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                           >
-                            <Edit3 size={14} /> تعديل
+                            <Edit3 size={14} /> تعديل وإعادة توليد
                           </button>
                           <button 
                             onClick={() => { setReschedulingPost(post); setActiveMenu(null); }}
                             className="w-full px-4 py-2 text-right text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                           >
                             <CalendarIcon size={14} /> إعادة جدولة
+                          </button>
+                          <button 
+                            onClick={() => { handleDownload(item); setActiveMenu(null); }}
+                            className="w-full px-4 py-2 text-right text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Download size={14} /> تحميل
                           </button>
                           <div className="h-px bg-slate-100 my-1"></div>
                           <button 
@@ -437,7 +599,7 @@ export default function ContentLibrary() {
                   )}
                 </div>
               </motion.div>
-            ))}
+            )})}
           </AnimatePresence>
         </div>
       )}
@@ -475,7 +637,7 @@ export default function ContentLibrary() {
           </div>
         )}
 
-        {editingPost && (
+        {editingItem && (
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
@@ -484,50 +646,78 @@ export default function ContentLibrary() {
               className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden"
             >
               <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-                <h2 className="text-xl font-bold text-slate-800">تعديل المحتوى</h2>
-                <button onClick={() => setEditingPost(null)} className="text-slate-400 hover:text-slate-600">
+                <h2 className="text-xl font-bold text-slate-800">إعادة توليد المحتوى ({editingItem.mediaType === 'video' ? 'فيديو' : 'صورة'})</h2>
+                <button onClick={() => setEditingItem(null)} className="text-slate-400 hover:text-slate-600">
                   <Trash2 size={20} className="opacity-0" /> {/* Placeholder for alignment */}
                 </button>
               </div>
               <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
                 <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">وصف المولد (Prompt)</label>
+                  <textarea 
+                    value={editingItem.mediaType === 'image' ? (editingItem.post.imagePrompt || '') : (editingItem.post.videoPrompt || '')}
+                    onChange={(e) => {
+                      const newPrompt = e.target.value;
+                      setEditingItem({
+                        ...editingItem,
+                        post: {
+                          ...editingItem.post,
+                          ...(editingItem.mediaType === 'image' ? { imagePrompt: newPrompt } : { videoPrompt: newPrompt })
+                        }
+                      });
+                    }}
+                    className="w-full px-4 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none min-h-[150px] font-mono text-sm"
+                    dir="ltr"
+                    placeholder="Enter the prompt here..."
+                  />
+                </div>
+                <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">الفكرة</label>
                   <input 
                     type="text" 
-                    value={editingPost.idea}
-                    onChange={(e) => setEditingPost({...editingPost, idea: e.target.value})}
+                    value={editingItem.post.idea}
+                    onChange={(e) => setEditingItem({...editingItem, post: {...editingItem.post, idea: e.target.value}})}
                     className="w-full px-4 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">السيناريو</label>
                   <textarea 
-                    value={editingPost.scenario || ''}
-                    onChange={(e) => setEditingPost({...editingPost, scenario: e.target.value})}
+                    value={editingItem.post.scenario || ''}
+                    onChange={(e) => setEditingItem({...editingItem, post: {...editingItem.post, scenario: e.target.value}})}
                     className="w-full px-4 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none min-h-[100px]"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">النص (Script)</label>
                   <textarea 
-                    value={editingPost.script || ''}
-                    onChange={(e) => setEditingPost({...editingPost, script: e.target.value})}
+                    value={editingItem.post.script || ''}
+                    onChange={(e) => setEditingItem({...editingItem, post: {...editingItem.post, script: e.target.value}})}
                     className="w-full px-4 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none min-h-[100px]"
                   />
                 </div>
               </div>
               <div className="p-6 border-t border-slate-100 flex justify-end gap-3 bg-slate-50">
                 <button 
-                  onClick={() => setEditingPost(null)}
-                  className="px-6 py-2 text-slate-600 font-medium hover:bg-slate-200 rounded-xl transition-colors"
+                  onClick={() => setEditingItem(null)}
+                  disabled={isRegenerating}
+                  className="px-6 py-2 text-slate-600 font-medium hover:bg-slate-200 rounded-xl transition-colors disabled:opacity-50"
                 >
                   إلغاء
                 </button>
                 <button 
                   onClick={handleUpdatePost}
-                  className="px-6 py-2 bg-emerald-600 text-white font-medium hover:bg-emerald-700 rounded-xl transition-colors"
+                  disabled={isRegenerating}
+                  className="px-6 py-2 bg-emerald-600 text-white font-medium hover:bg-emerald-700 rounded-xl transition-colors flex items-center justify-center gap-2 min-w-[140px] disabled:opacity-50"
                 >
-                  حفظ التعديلات
+                  {isRegenerating ? (
+                    <>
+                      <Loader2 size={18} className="animate-spin" />
+                      جاري التوليد...
+                    </>
+                  ) : (
+                    "توليد نسخة جديدة"
+                  )}
                 </button>
               </div>
             </motion.div>

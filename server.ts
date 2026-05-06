@@ -1,6 +1,7 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
+import { fal } from "@fal-ai/client";
 import path from "path";
 
 function getApiKeys(req: express.Request): string[] {
@@ -140,6 +141,169 @@ Output your final response in a clean, readable Markdown format with exactly the
 }
 });
 
+  app.post("/api/generate-seedance-prompts", async (req, res) => {
+    try {
+      const apiKeys = getApiKeys(req);
+      let lastError;
+      
+      for (const apiKey of apiKeys) {
+        try {
+          const { productName, productDescription } = req.body;
+          const ai = new GoogleGenAI({ apiKey });
+          const productNameLower = productName.toLowerCase();
+          const isButter = productNameLower.includes('butter');
+          const isShaveOil = productNameLower.includes('shave oil') || productNameLower.includes('oil');
+          const isGelWash = (productNameLower.includes('gel wash') || productNameLower.includes('gelwash') || productNameLower.includes('gel')) && !isShaveOil;
+          const isScrub = !isGelWash && !isButter && !isShaveOil;
+          
+          const scrubTemplates = [
+            `1. First, extract the core organic ingredients from the Product Description.
+2. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"The [PRODUCT_NAME] in the reference image centered on a warm, minimalist stone or cream-toned surface, with fresh organic ingredients are styled around the jar: [EXTRACTED_INGREDIENTS]. Warm, diffused natural light illuminates the scene evenly."
+Make sure you replace [PRODUCT_NAME] with the actual Product Name and [EXTRACTED_INGREDIENTS] with your extracted ingredients.
+
+3. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"A cosmetics commercial of a female right hand entering the scene, taking a scoop of the wet substance. The camera cuts to a close-up shot of her using the index and middle fingers to spread the mixture on the left inner forearm in a deliberate movement. The substance behave like a fruit jam, a semi-translucent, granular substance.The substance has the consistency of a thick, wet, a jam-like slurry wet mixture. It is spread in an uneven, somewhat oval patch midway between the wrist and the elbow. The index finger of the opposite hand (featuring a long, almond-shaped manicure) is actively pressing into and smearing the product."`,
+            
+            `1. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"Put the [PRODUCT_NAME] in the reference image on a minimalist bathroom setup, having wet or vaporized environment."
+Make sure you replace [PRODUCT_NAME] with the actual Product Name.
+
+2. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"A female hand enters the frame and gently picks up an open jar. The camera shifts to reveal an upper shot of a Saudi woman in her 20s. It’s a headshot: she wears a simple, authentic Saudi headscarf and abaya).\\nShe lifts the open jar close to her nose and enjoys its scent. Her eyes are already half-closed, and a subtle, almost imperceptible smile forms—quietly expressing enjoyment and freshness.\\nThen she opens her eyes—not looking at the jar, but directly into the camera. The eye contact lasts for only half a second. No words. No exaggerated emotion. Just a calm, intriguing look, as if she’s holding a secret the viewer doesn’t yet understand—something they’re missing.\\nShe then pulls the jar slightly closer to herself, almost protectively. Her gaze drops back to it, and she closes her eyes again, returning to the moment.\\nThroughout the scene, her performance feels natural and refined, with Hollywood-level subtlety."`
+          ];
+          
+          const butterTemplates = [
+            `1. First, extract the core organic ingredients from the Product Description that reflect the product's scent.
+2. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"The [PRODUCT_NAME] Whipped Shea Body Butter jar as shown in the reference image, centered on a warm, minimalist stone or cream-toned surface. The jar is open, lid placed beside it, revealing the whipped texture inside. Fresh organic ingredients that reflect the product's scent are styled loosely around it — [EXTRACTED_INGREDIENTS] — alongside a soft curl of raw shea butter. Warm, diffused natural light illuminates the scene evenly."
+Make sure you replace [PRODUCT_NAME] with the actual Product Name and [EXTRACTED_INGREDIENTS] with your extracted ingredients.
+
+3. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"[00:00-00:04] Camera: Macro close-up, slight dolly-in. Action: A female right hand featuring a long, almond-shaped French manicure enters the frame and scoops a generous portion of a dense, cosmetic substance from the open wide-mouth jar in the reference image using only her index finger. The product behaves like stiff whipped cream, exhibiting high cohesion and holding its shape perfectly on the fingertip. The substance has a completely matte, velvety, 100% opaque and non-reflective surface.
+[00:04-00:08] Camera: Hard cut to an extreme macro close-up of a left inner forearm midway between the wrist and the elbow. Action: The index and middle fingers press firmly into the skin, spreading the whipped substance in a deliberate, smooth, downward stroke to create an oval patch. As the fingers smooth the product outward, the thick texture thins effortlessly.
+Style: High-end cosmetics commercial ad, photorealistic, premium studio lighting with soft shadows, shallow depth of field.
+(no subtitles)"`,
+
+            `1. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"The [PRODUCT_NAME] Whipped Shea Body Butter jar as shown in the reference image, placed open in a minimalist bathroom setup with a wet or vaporized environment. The lid is beside the jar, the whipped texture is faintly visible inside."
+Make sure you replace [PRODUCT_NAME] with the actual Product Name.
+
+2. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"A female hand enters the frame and gently picks up the open jar. The camera shifts to reveal an upper shot of a Saudi woman in her 20s. It's a headshot: she wears a simple, authentic Saudi headscarf and abaya. She lifts the open jar slightly close to her nose and enjoys its scent. Her eyes are already half-closed, and a subtle, almost imperceptible smile forms — quietly expressing enjoyment and freshness. Then she opens her eyes — not looking at the jar, but directly into the camera. The eye contact lasts for only half a second. No words. No exaggerated emotion. Just a calm, intriguing look, as if she's holding a secret the viewer doesn't yet understand — something they're missing. She then pulls the jar slightly closer to herself, almost protectively. Her gaze drops back to it, and she closes her eyes again, returning to the moment. Throughout the scene, her performance feels natural and refined, with Hollywood-level subtlety."`
+          ];
+          
+          const shaveOilTemplate = `1. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"A realistic user-generated style image of the [PRODUCT_NAME] Moisturizing Shave Oil placed on a bathroom counter or shower shelf. The bottle is upright with the pump visible, label clearly readable. Soft natural or warm indoor lighting, slightly imperfect composition. The exact product as in the reference image is casually positioned with the label and title visible. Subtle water droplets or moisture on the surface. Minimal, real-life background. Shot like a smartphone photo, natural shadows, no studio lighting, authentic everyday setting."
+Make sure you replace [PRODUCT_NAME] with the actual Product Name.
+
+2. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"A realistic user-generated style skincare video filmed in a natural bathroom environment.
+0:00 – 0:01 | Product Hook (1s)
+Quick handheld shot of a Saudi female hand entering the scene and grabbing the shave oil bottle.
+0:01 – 0:02.5 | Instant Dispense (1.5s)
+Hard cut to action already in progress: The same hand holds the bottle tilted over a bare forearm lying horizontally in frame. A glossy, clear ribbon of gel flows vertically from the pump, entering the scene from the top and landing in a smooth, controlled stream onto the inner forearm skin. The gel is slightly viscous and fully transparent, catching the light as it settles on the skin surface. No bottle visible — only the flowing ribbon of gel entering frame from the top.
+0:02.5 – 0:04 | Extreme Macro Texture (1.5s)
+Hard cut to extreme close-up macro shot at very short distance. The gel is already resting on the forearm skin. Camera focuses tightly on the gel surface: its glass-clear transparency, subtle viscosity, and the way the ambient light refracts through it. The gel slowly begins to spread and thin at its edges under its own weight. Very shallow depth of field, strong background blur. Subtle natural forearm micro-movements to keep it organic. Smartphone macro lens feel, highly tactile and mesmerizing shot.
+0:04 – 0:06.5 | Gel-to-Oil Transformation (2.5s)
+Hard cut to close-up. The fingers of the opposite hand (almond-shaped manicure, visible only to mid-hand) are already working the gel slowly across the forearm. As the product is pressed and spread, it visibly transitions from a clear, slightly structured gel into a weightless, silky oil sheen — the forearm skin shifts from matte to a smooth, luminous, hydrated finish. The motion is slow and deliberate. No foam, no suds — only a frictionless, effortless glide that makes the transformation itself the visual payoff.
+0:06.5 – 0:08 | Casual End Frame (1.5s)
+Hard cut to the forearm, now carrying a clean, luminous oil sheen — skin visibly moisturized and gleaming. The same hand lifts the product bottle directly up toward the lens, label facing camera and remaining readable — a triumphant, authentic UGC-style presentation, giving the product a casual, playful slight shake gesture of approval."`;
+          
+          const gelWashTemplate = `1. Construct the Image Prompt exactly as follows, replacing the bracketed sections:
+"A realistic user-generated style image of a [foaming gel wash product] placed on a bathroom counter or shower shelf with the bottle is upright with a flip-top cap, label clearly visible and readable. Soft natural or warm indoor lighting, slightly imperfect composition. The exact product as in the image is casually positioned with the label and title visible. Subtle water droplets or moisture on the surface. Minimal, real-life background. Shot like a smartphone photo, natural shadows, no studio lighting, authentic everyday setting."
+Make sure you replace [foaming gel wash product] with the actual Product Name.
+
+2. The Video Prompt must be EXACTLY the following text, do not change a single word:
+"A realistic user-generated style skincare video filmed in a natural bathroom environment. 
+
+0:00 – 0:01 | Product Hook (1s)
+Quick handheld shot of a Saudi female's hand entering the scene and grabs the foaming gel wash.
+0:01 – 0:02.5 | Instant Dispense (1.5s)
+Hard cut to action already in progress:
+The same hand holding a wet spherical nylon fine mesh bath pouf close to the camera. while a glossy thin ribbon of clear wash gel flows vertically entering the scene from the top (the gel is entering the frame pouring in a thin flow from the top suggesting the bottle is placed at the top but out of the frame, no bottle visible at all). The gel slightly stretches before settling precisely into the intricate, ruffled folds of the very wet pouf's mesh.
+
+0:02.5 – 0:04 | Extreme Macro Texture (1.5s)
+Hard cut to extreme close-up macro shot at very short distance.
+The gel is already sitting on the highly wet pouf held by the same female hand.
+Camera focuses tightly on the gel surface: glossy reflections, thickness, transparency.
+The gel slowly spreads between the pouf fibers.
+Very shallow depth of field, strong background blur.
+Subtle natural hand micro-movements to keep it organic.
+Smartphone macro lens feel, highly tactile and mesmerizing shot.
+
+0:04 – 0:06.5 | Foam Expansion (2.5s)
+Hard cut to close-up.
+The pouf is already being pressed with same hand (only one hand is being used) and the foam is rapidly building and expanding outward through the mesh.
+As pressure increases, dense, creamy foam pushes through the pouf holes in a soft, satisfying way.
+Foam forms soft peaks and airy clusters.
+Some foam slowly spills and drops naturally.
+This ends with the hand still holding the exact same pouf with the foam, no pouf release happens.
+
+0:06.5 – 0:08 | Casual End Frame (1.5s)
+Hard cut to the same hand that is already slightly covered with foam while lifting the exact product directly up to the lens with the label faces camera briefly and remains readable, a shot of a triumphant, authentic UGC-style presentation, giving the product a casual, playful slight shake gesture of approval."`;
+
+          let selectedTemplateInstruction = '';
+          if (isGelWash) selectedTemplateInstruction = gelWashTemplate;
+          else if (isButter) selectedTemplateInstruction = butterTemplates[Math.floor(Math.random() * butterTemplates.length)];
+          else if (isShaveOil) selectedTemplateInstruction = shaveOilTemplate;
+          else selectedTemplateInstruction = scrubTemplates[Math.floor(Math.random() * scrubTemplates.length)];
+
+          const prompt = `You are the Seedance Director.
+          
+Product Name: ${productName}
+Product Description: ${productDescription}
+
+Your task is to prepare the image and video prompts using a strict template for Seedance 2.0.
+
+${selectedTemplateInstruction}
+
+Output as a strict JSON object with exactly these keys:
+{
+  "imagePrompt": "...",
+  "videoPrompt": "..."
+}`;
+
+          const response = await ai.models.generateContent({
+            model: "gemini-2.5-pro",
+            contents: prompt,
+            config: {
+              temperature: 0.1, // Low temp for strictly following template
+              responseMimeType: "application/json"
+            }
+          });
+          
+          const text = response.text;
+          if (!text) throw new Error("No text returned from Gemini");
+          
+          const parsed = JSON.parse(text);
+
+          return res.json({
+            dimension: "Seedance 2.0 Template",
+            idea: `Seedance 2.0 - Product Application (${productName})`,
+            scenario: "Seedance 2.0 Template Scenario",
+            script: "No voice", // No script needed for this flow
+            imagePrompt: parsed.imagePrompt || "",
+            videoPrompt: parsed.videoPrompt || ""
+          });
+
+        } catch (error: any) {
+          lastError = error;
+          const errorStr = JSON.stringify(error);
+          if (errorStr.includes('429') || errorStr.includes('RESOURCE_EXHAUSTED') || errorStr.includes('quota') || errorStr.includes('code":14')) {
+            console.log("Key exhausted/rate limited in generate-seedance-prompts, trying next key...");
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw lastError;
+    } catch (error: any) {
+      console.error("Error in generate-seedance-prompts:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.post("/api/generate-image", async (req, res) => {
     try {
       const apiKeys = getApiKeys(req);
@@ -256,6 +420,58 @@ Output your final response in a clean, readable Markdown format with exactly the
       throw lastError;
     } catch (error: any) {
       console.error("Error in generate-video:", error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.post("/api/generate-video-fal", async (req, res) => {
+    try {
+      const { imageBytesBase64, prompt, aspectRatio } = req.body;
+      const falKey = process.env.VITE_FAL_KEY || process.env.FAL_KEY;
+      
+      if (!falKey) {
+        return res.status(400).json({ error: "FAL_KEY environment variable is missing. Please configure it in the Settings panel." });
+      }
+
+      let dataUrl = imageBytesBase64;
+      if (!dataUrl.startsWith("data:")) {
+        const mimeType = imageBytesBase64.split(';')[0].split(':')[1] || 'image/png';
+        // if the string doesn't even have ';', it's just raw base64
+        if (!imageBytesBase64.includes(';')) {
+           dataUrl = `data:image/jpeg;base64,${imageBytesBase64}`;
+        }
+      }
+
+      fal.config({
+        credentials: falKey
+      });
+
+      console.log("Submitting to Fal AI Seedance 2.0...");
+      const result = await fal.subscribe("bytedance/seedance-2.0/image-to-video", {
+        input: {
+          prompt: prompt || 'Animate this image smoothly.',
+          image_url: dataUrl
+        },
+        logs: true,
+        onQueueUpdate: (update) => {
+          if (update.status === "IN_PROGRESS") {
+            const logs = update.logs || [];
+            if (logs.length > 0) {
+               console.log("Fal AI In Progress:", logs[logs.length-1].message);
+            }
+          }
+        },
+      });
+
+      if (!result.data || !result.data.video || !result.data.video.url) {
+        throw new Error("Invalid response from Fal AI");
+      }
+
+      console.log("Fal AI completed successfully:", result.data.video.url);
+      return res.json({ url: result.data.video.url });
+
+    } catch (error: any) {
+      console.error("Error in generate-video-fal:", error);
       res.status(500).json({ error: error.message });
     }
   });

@@ -67,6 +67,54 @@ export async function generatePostContent(productName: string, productDescriptio
   throw new Error("فشل توليد المحتوى بعد عدة محاولات.");
 }
 
+export async function generateSeedancePrompts(productName: string, productDescription: string, maxRetries = 3) {
+  let attempt = 0;
+  const userApiKey = await getUserApiKey();
+  
+  while (attempt < maxRetries) {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (userApiKey) {
+        headers['x-user-api-key'] = userApiKey;
+      }
+      
+      const response = await fetch('/api/generate-seedance-prompts', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ productName, productDescription })
+      });
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to generate Seedance prompts');
+      }
+      
+      return await response.json();
+    } catch (error: any) {
+      console.error(`Error generating Seedance prompts (attempt ${attempt + 1}/${maxRetries}):`, error);
+      
+      const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
+      if (isQuotaError) {
+        throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك. يرجى التحقق من الفوترة في Google AI Studio أو استخدام مفتاح آخر.");
+      }
+      
+      const isCapacityError = error.message?.includes('429') || 
+                              error.message?.includes('503') || 
+                              error.message?.includes('high demand');
+                              
+      if (isCapacityError && attempt < maxRetries - 1) {
+        attempt++;
+        const backoffTime = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
+        await new Promise(resolve => setTimeout(resolve, backoffTime));
+        continue;
+      }
+      
+      throw error;
+    }
+  }
+  throw new Error("فشل توليد المحتوى بعد عدة محاولات.");
+}
+
 export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9" = "9:16", referenceImageBase64?: string, maxRetries = 3) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
@@ -120,7 +168,7 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
   throw new Error("فشل توليد الصورة بعد عدة محاولات.");
 }
 
-export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3) {
+export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel: 'veo3.1' | 'seedance2.0' = 'veo3.1') {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
   
@@ -131,7 +179,9 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
         headers['x-user-api-key'] = userApiKey;
       }
 
-      const response = await fetch('/api/generate-video', {
+      const endpoint = videoModel === 'seedance2.0' ? '/api/generate-video-fal' : '/api/generate-video';
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({ imageBytesBase64, prompt, aspectRatio })
