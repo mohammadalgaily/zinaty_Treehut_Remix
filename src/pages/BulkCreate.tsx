@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { collection, query, getDocs, addDoc, updateDoc, doc, serverTimestamp, getDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import { generatePostContent, generateImage, generateVideo, generateSchedule } from '../lib/gemini';
+import { IMAGE_MODELS, VIDEO_MODELS } from '../lib/constants';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, ChevronLeft, ChevronRight, Package, Calendar, Wand2, Image as ImageIcon, Video, Loader2, Upload, MessageSquare, Settings2, Eye, X, Send } from 'lucide-react';
 
@@ -30,10 +31,13 @@ export default function BulkCreate() {
   const [step, setStep] = useState(1);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
-  const [numPosts, setNumPosts] = useState(3);
+  const [numPosts, setNumPosts] = useState(1);
+  const [isSchedulingActive, setIsSchedulingActive] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "9:16" | "16:9">("9:16");
   const [productionEngine, setProductionEngine] = useState<'standard' | 'seedance'>('seedance');
-  const [videoModel, setVideoModel] = useState<'veo3.1' | 'seedance2.0'>('veo3.1');
+  const [videoModel, setVideoModel] = useState<string>('gemini-omni-flash-preview');
+  const [imageModel, setImageModel] = useState<string>('');
+  const [additionalInstructions, setAdditionalInstructions] = useState('');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [reviewPrompts, setReviewPrompts] = useState(true);
   const [brandGuidelines, setBrandGuidelines] = useState('');
@@ -113,18 +117,62 @@ export default function BulkCreate() {
   const [quotaError, setQuotaError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchData = async () => {
-      if (!auth.currentUser) return;
+    const fetchData = async (user: any) => {
       try {
         // Fetch products
         const q = query(collection(db, 'products'));
         const snapshot = await getDocs(q);
-        setProducts(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product)));
+        const fetchedProducts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
+        
+        if (fetchedProducts.length === 0) {
+          const defaultProducts = [
+            {
+              name: 'مقشر السكر بجوز الهند (Coco Colada)',
+              description: 'مقشر السكر اللطيف برائحة جوز الهند الاستوائية للحصول على بشرة ناعمة ومشرقة.',
+              category: 'scrub',
+              imageUrls: ['https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?auto=format&fit=crop&w=600&q=80'],
+              createdAt: new Date().toISOString(),
+              authorId: user.uid
+            },
+            {
+              name: 'مقشر السكر بالورد المغربي (Moroccan Rose)',
+              description: 'مقشر السكر بزيت الورد المغربي وزيت الأركان لترطيب عميق ورائحة زهرية ساحرة.',
+              category: 'scrub',
+              imageUrls: ['https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80'],
+              createdAt: new Date().toISOString(),
+              authorId: user.uid
+            },
+            {
+              name: 'زبدة الجسم بفيتامين سي (Vitamin C Body Butter)',
+              description: 'زبدة جسم غنية بفيتامين سي والنياسيناميد لتفتيح البشرة وترطيبها طوال اليوم.',
+              category: 'butter',
+              imageUrls: ['https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?auto=format&fit=crop&w=600&q=80'],
+              createdAt: new Date().toISOString(),
+              authorId: user.uid
+            }
+          ];
+          const added = [];
+          for (const prod of defaultProducts) {
+            const docRef = await addDoc(collection(db, 'products'), prod);
+            added.push({ id: docRef.id, ...prod });
+          }
+          setProducts(added);
+        } else {
+          setProducts(fetchedProducts);
+        }
 
         // Fetch brand settings
-        const brandDoc = await getDoc(doc(db, 'brandSettings', auth.currentUser.uid));
+        const brandDoc = await getDoc(doc(db, 'brandSettings', user.uid));
         if (brandDoc.exists()) {
           setBrandGuidelines(brandDoc.data().guidelinesText || '');
+        }
+
+        // Fetch global AI settings
+        const settingsDoc = await getDoc(doc(db, 'settings', 'ai_models'));
+        if (settingsDoc.exists()) {
+          const settings = settingsDoc.data();
+          if (settings.defaultImageModel) setImageModel(settings.defaultImageModel);
+          if (settings.defaultVideoModel) setVideoModel(settings.defaultVideoModel);
         }
       } catch (error: any) {
         if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
@@ -138,7 +186,14 @@ export default function BulkCreate() {
         }
       }
     };
-    fetchData();
+
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        fetchData(user);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -213,8 +268,8 @@ export default function BulkCreate() {
         productIds: selectedProducts,
         platforms: [aspectRatio],
         reviewPrompts,
-        startDate: dateRange.start || new Date().toISOString(),
-        endDate: dateRange.end || new Date(Date.now() + 14*24*60*60*1000).toISOString(),
+        startDate: isSchedulingActive ? (dateRange.start || new Date().toISOString()) : '',
+        endDate: isSchedulingActive ? (dateRange.end || new Date(Date.now() + 14*24*60*60*1000).toISOString()) : '',
         numberOfPosts: numPosts,
         status: reviewPrompts ? 'reviewing_prompts' : 'generating',
         createdAt: new Date().toISOString(),
@@ -233,11 +288,13 @@ export default function BulkCreate() {
         numPosts,
         aspectRatio,
         engine: productionEngine,
-        videoModel: videoModel,
+        imageModel,
+        videoModel,
+        additionalInstructions,
         brandGuidelines,
         reviewPrompts,
-        startDate: dateRange.start || new Date().toISOString(),
-        endDate: dateRange.end || new Date(Date.now() + 14*24*60*60*1000).toISOString(),
+        startDate: isSchedulingActive ? (dateRange.start || new Date().toISOString()) : undefined,
+        endDate: isSchedulingActive ? (dateRange.end || new Date(Date.now() + 14*24*60*60*1000).toISOString()) : undefined,
         onProgress: setProgress,
         onPromptsGenerated: setGeneratedPrompts
       };
@@ -276,7 +333,8 @@ export default function BulkCreate() {
         numPosts,
         aspectRatio,
         engine: productionEngine,
-        videoModel: videoModel,
+        imageModel,
+        videoModel,
         brandGuidelines,
         reviewPrompts,
         onProgress: setProgress
@@ -458,47 +516,48 @@ export default function BulkCreate() {
 
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-2">محرك الإنتاج الذكي</label>
-                    <select
-                      value={productionEngine}
-                      onChange={(e) => setProductionEngine(e.target.value as 'standard' | 'seedance')}
-                      className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
-                    >
-                      <option value="standard">الافتراضي (Orchestrator)</option>
-                      <option value="seedance">الإنتاج الموجه (المسار المخصص)</option>
-                    </select>
+                    <div className="px-4 py-3 bg-slate-100 border border-slate-200 rounded-xl text-slate-600 font-medium cursor-not-allowed">
+                      الإنتاج الموجه (Seedance Director) - نشط حالياً
+                    </div>
+                  </div>
 
-                    {productionEngine === 'seedance' && (
-                      <div className="mt-4 p-4 bg-emerald-50 rounded-xl border border-emerald-100">
-                        <label className="block text-sm font-medium text-emerald-900 mb-3">نموذج توليد الفيديو</label>
-                        <div className="space-y-3">
-                          <label className="flex items-center gap-3 cursor-pointer">
-                            <input 
-                              type="radio" 
-                              name="videoModel"
-                              value="veo3.1"
-                              checked={videoModel === 'veo3.1'}
-                              onChange={(e) => setVideoModel('veo3.1')}
-                              className="w-4 h-4 text-emerald-600 border-slate-300 focus:ring-emerald-500"
-                            />
-                            <span className="text-sm text-slate-800">Veo 3.1 (الافتراضي)</span>
-                          </label>
-                          <label className="flex items-center gap-3 cursor-pointer">
-                            <input 
-                              type="radio" 
-                              name="videoModel"
-                              value="seedance2.0"
-                              checked={videoModel === 'seedance2.0'}
-                              onChange={(e) => setVideoModel('seedance2.0')}
-                              className="w-4 h-4 text-emerald-600 border-slate-300 focus:ring-emerald-500"
-                            />
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm text-slate-800">Seedance 2.0 (عبر Fal AI)</span>
-                              <span className="px-2 py-0.5 text-[10px] font-bold bg-blue-100 text-blue-700 rounded-full">جديد</span>
-                            </div>
-                          </label>
-                        </div>
-                      </div>
-                    )}
+                  <div className="grid grid-cols-1 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-2">نموذج توليد الصور</label>
+                      <select
+                        value={imageModel}
+                        onChange={(e) => setImageModel(e.target.value)}
+                        className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      >
+                        {IMAGE_MODELS.map(m => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-2">نموذج توليد الفيديو</label>
+                      <select
+                        value={videoModel}
+                        onChange={(e) => setVideoModel(e.target.value)}
+                        className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
+                      >
+                        {VIDEO_MODELS.map(m => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    <label className="block text-sm font-medium text-slate-700">تعليمات إضافية للمُخرج (AI Instructions)</label>
+                    <textarea
+                      placeholder="مثال: استخدم قالب 'سنفرة تقليدية 1' لجميع المنتجات، أو اجعل الألوان دافئة جداً..."
+                      value={additionalInstructions}
+                      onChange={(e) => setAdditionalInstructions(e.target.value)}
+                      className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none min-h-[100px] text-sm"
+                    />
+                    <p className="text-xs text-slate-500">سيقوم الوكيل الذكي بتحليل تعليماتك واختيار القوالب المناسبة بناءً عليها.</p>
                   </div>
                 </div>
 
@@ -518,31 +577,42 @@ export default function BulkCreate() {
                     </label>
                   </div>
                   
-                  <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-100 flex items-start gap-3">
-                    <Calendar className="text-emerald-600 shrink-0 mt-0.5" size={20} />
-                    <div className="w-full">
-                      <h4 className="font-medium text-emerald-800 text-sm mb-3">جدولة ذكية بالذكاء الاصطناعي</h4>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-emerald-700 mb-1">من تاريخ</label>
-                          <input
-                            type="date"
-                            value={dateRange.start}
-                            onChange={(e) => setDateRange({...dateRange, start: e.target.value})}
-                            className="w-full px-3 py-2 border border-emerald-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none text-sm bg-white"
-                          />
+                  <div>
+                    <div className="flex items-center gap-2 mb-2">
+                      <label className="text-sm font-medium text-slate-700">الجدولة التلقائية بالذكاء الاصطناعي</label>
+                      <label className="relative inline-flex items-center cursor-pointer ml-auto">
+                        <input type="checkbox" className="sr-only peer" checked={isSchedulingActive} onChange={(e) => setIsSchedulingActive(e.target.checked)} />
+                        <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                      </label>
+                    </div>
+                    <div className={`p-4 rounded-xl border flex items-start gap-3 transition-colors ${isSchedulingActive ? 'bg-emerald-50 border-emerald-100' : 'bg-slate-50 border-slate-200 opacity-60 pointer-events-none'}`}>
+                      <Calendar className={`${isSchedulingActive ? 'text-emerald-600' : 'text-slate-400'} shrink-0 mt-0.5`} size={20} />
+                      <div className="w-full">
+                        <h4 className={`font-medium ${isSchedulingActive ? 'text-emerald-800' : 'text-slate-600'} text-sm mb-3`}>نطاق الحملة الزمنية</h4>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className={`block text-xs font-medium ${isSchedulingActive ? 'text-emerald-700' : 'text-slate-500'} mb-1`}>من تاريخ</label>
+                            <input
+                              type="date"
+                              value={dateRange.start}
+                              onChange={(e) => setDateRange({...dateRange, start: e.target.value})}
+                              className={`w-full px-3 py-2 border ${isSchedulingActive ? 'border-emerald-200 focus:ring-emerald-500' : 'border-slate-200 focus:ring-slate-500'} rounded-lg focus:ring-1 outline-none text-sm bg-white`}
+                              disabled={!isSchedulingActive}
+                            />
+                          </div>
+                          <div>
+                            <label className={`block text-xs font-medium ${isSchedulingActive ? 'text-emerald-700' : 'text-slate-500'} mb-1`}>إلى تاريخ</label>
+                            <input
+                              type="date"
+                              value={dateRange.end}
+                              onChange={(e) => setDateRange({...dateRange, end: e.target.value})}
+                              className={`w-full px-3 py-2 border ${isSchedulingActive ? 'border-emerald-200 focus:ring-emerald-500' : 'border-slate-200 focus:ring-slate-500'} rounded-lg focus:ring-1 outline-none text-sm bg-white`}
+                              disabled={!isSchedulingActive}
+                            />
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-emerald-700 mb-1">إلى تاريخ</label>
-                          <input
-                            type="date"
-                            value={dateRange.end}
-                            onChange={(e) => setDateRange({...dateRange, end: e.target.value})}
-                            className="w-full px-3 py-2 border border-emerald-200 rounded-lg focus:ring-1 focus:ring-emerald-500 outline-none text-sm bg-white"
-                          />
-                        </div>
+                        <p className={`text-xs mt-3 ${isSchedulingActive ? 'text-emerald-600/80' : 'text-slate-500/80'}`}>سيقوم النظام تلقائياً باقتراح أفضل أوقات النشر خلال هذه الفترة بناءً على المنصات المختارة.</p>
                       </div>
-                      <p className="text-xs text-emerald-600/80 mt-3">سيقوم النظام تلقائياً باقتراح أفضل أوقات النشر خلال هذه الفترة بناءً على المنصات المختارة.</p>
                     </div>
                   </div>
                 </div>

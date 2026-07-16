@@ -1,5 +1,6 @@
 {
   "name": "Remix: Treehutshea Ad Automation",
   "description": "منصة أتمتة إنتاج الإعلانات المدعومة بالذكاء الاصطناعي لسوق مستحضرات التجميل السعودي",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

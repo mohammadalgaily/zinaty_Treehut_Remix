@@ -12,6 +12,7 @@ import ContentLibrary from './pages/ContentLibrary';
 import Products from './pages/Products';
 import Settings from './pages/Settings';
 import BrandSettings from './pages/BrandSettings';
+import SuperAdmin from './pages/SuperAdmin';
 
 declare global {
   interface Window {
@@ -99,6 +100,7 @@ export default function App() {
               <Route path="products" element={<Products />} />
               <Route path="brand-settings" element={<BrandSettings />} />
               <Route path="settings" element={<Settings />} />
+              <Route path="super-admin" element={<SuperAdmin />} />
             </Route>
           </Routes>
         </BrowserRouter>

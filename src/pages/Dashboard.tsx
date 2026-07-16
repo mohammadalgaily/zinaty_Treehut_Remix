@@ -17,9 +17,27 @@ export default function Dashboard() {
       if (!auth.currentUser) return;
       try {
         setErrorMsg(null);
-        const campaignsSnap = await getDocs(query(collection(db, 'campaigns'), where('authorId', '==', auth.currentUser.uid)));
-        const postsSnap = await getDocs(query(collection(db, 'posts'), where('authorId', '==', auth.currentUser.uid)));
-        const productsSnap = await getDocs(query(collection(db, 'products'), where('authorId', '==', auth.currentUser.uid)));
+        let campaignsSnap, postsSnap, productsSnap;
+        try {
+          campaignsSnap = await getDocs(query(collection(db, 'campaigns'), where('authorId', '==', auth.currentUser.uid)));
+        } catch (err) {
+          console.error("Error fetching campaigns:", err);
+          throw err;
+        }
+
+        try {
+          postsSnap = await getDocs(query(collection(db, 'posts'), where('authorId', '==', auth.currentUser.uid)));
+        } catch (err) {
+          console.error("Error fetching posts:", err);
+          throw err;
+        }
+
+        try {
+          productsSnap = await getDocs(query(collection(db, 'products'), where('authorId', '==', auth.currentUser.uid)));
+        } catch (err) {
+          console.error("Error fetching products:", err);
+          throw err;
+        }
 
         setStats({
           totalCampaigns: campaignsSnap.size,

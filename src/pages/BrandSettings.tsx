@@ -14,10 +14,9 @@ export default function BrandSettings() {
   const [message, setMessage] = useState({ text: '', type: '' });
 
   useEffect(() => {
-    const fetchBrandSettings = async () => {
-      if (!auth.currentUser) return;
+    const fetchBrandSettings = async (userId: string) => {
       try {
-        const docRef = doc(db, 'brandSettings', auth.currentUser.uid);
+        const docRef = doc(db, 'brandSettings', userId);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data();
@@ -40,7 +39,16 @@ export default function BrandSettings() {
         setIsLoading(false);
       }
     };
-    fetchBrandSettings();
+
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        fetchBrandSettings(user.uid);
+      } else {
+        setIsLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   const handleSave = async () => {

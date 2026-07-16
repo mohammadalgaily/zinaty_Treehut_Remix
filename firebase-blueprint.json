@@ -94,6 +94,43 @@
         "authorId": { "type": "string" }
       },
       "required": ["campaignId", "productId", "platform", "status", "createdAt", "authorId"]
+    },
+    "AgentSkill": {
+      "title": "Agent Skill",
+      "description": "An AI agent skill configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "instructions": { "type": "string" },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["name", "description", "instructions", "enabled"]
+    },
+    "AgentTool": {
+      "title": "Agent Tool",
+      "description": "An AI agent tool configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["name", "description", "enabled"]
+    },
+    "SeedanceTemplate": {
+      "title": "Seedance Template",
+      "description": "A legacy seedance template configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "instruction": { "type": "string" }
+      },
+      "required": ["name", "category", "instruction"]
     }
   },
   "firestore": {
@@ -116,6 +153,18 @@
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/Post" },
       "description": "Generated posts"
+    },
+    "/agentSkills/{skillId}": {
+      "schema": { "$ref": "#/entities/AgentSkill" },
+      "description": "Agent skills"
+    },
+    "/agentTools/{toolId}": {
+      "schema": { "$ref": "#/entities/AgentTool" },
+      "description": "Agent tools"
+    },
+    "/seedanceTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/SeedanceTemplate" },
+      "description": "Seedance legacy templates"
     }
   }
 }

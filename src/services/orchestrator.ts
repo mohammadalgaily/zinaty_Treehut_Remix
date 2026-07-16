@@ -12,7 +12,9 @@ export interface OrchestrationContext {
   brandGuidelines: string;
   reviewPrompts: boolean;
   engine?: 'standard' | 'seedance';
-  videoModel?: 'veo3.1' | 'seedance2.0';
+  imageModel?: string;
+  videoModel?: string;
+  additionalInstructions?: string;
   startDate?: string;
   endDate?: string;
   onProgress: (progress: { current: number; total: number; status: string }) => void;
@@ -40,7 +42,9 @@ export const contentAgent = async (context: OrchestrationContext) => {
           platforms, 
           brandGuidelines,
           product.category,
-          recentDimensions.length > 0 ? JSON.stringify(recentDimensions) : 'none'
+          recentDimensions.length > 0 ? JSON.stringify(recentDimensions) : 'none',
+          3,
+          context.additionalInstructions
         );
         
         if (content.dimension) {
@@ -84,12 +88,29 @@ export const seedanceDirector = async (context: OrchestrationContext) => {
   let lastError = null;
 
   for (const product of products) {
+    const usedTemplates: string[] = [];
     for (let i = 0; i < numPosts; i++) {
       current++;
       onProgress({ current, total, status: `إنشاء عبر Seedance 2.0 للمنتج ${product.name}...` });
       
       try {
-        const content = await generateSeedancePrompts(product.name, product.description);
+        const content = await generateSeedancePrompts(
+          product.name, 
+          product.description, 
+          3, 
+          context.additionalInstructions,
+          product.category,
+          usedTemplates,
+          context.videoModel
+        );
+        
+        // Track the selected template name to exclude/rotate it in subsequent posts
+        if (content && content.dimension && content.dimension.startsWith('Seedance Template: ')) {
+          const tplName = content.dimension.substring('Seedance Template: '.length);
+          if (tplName && !usedTemplates.includes(tplName)) {
+            usedTemplates.push(tplName);
+          }
+        }
         
         prompts.push({
           id: `temp-${Date.now()}-${Math.random()}`,
@@ -130,7 +151,7 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
     
     try {
       // Always generate image first (it serves as the final image or the starting frame for video)
-      mediaUrl = await generateImage(prompt.imagePrompt, aspectRatio, prompt.productImage);
+      mediaUrl = await generateImage(prompt.imagePrompt, aspectRatio, prompt.productImage, 3, context.imageModel);
     } catch (error) {
       console.error("Media Agent Error:", error);
       status = 'failed';
@@ -147,7 +168,8 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
         script: prompt.script || '',
         imagePrompt: prompt.imagePrompt,
         videoPrompt: prompt.videoPrompt || '',
-        videoModel: context.videoModel || 'veo3.1',
+        imageModel: context.imageModel || '',
+        videoModel: context.videoModel || 'gemini-omni-flash-preview',
         imageUrl: mediaUrl,
         videoUrl: '',
         videoStatus: postType === 'video' ? 'pending' : null,
@@ -206,13 +228,8 @@ export const runOrchestrator = async (context: OrchestrationContext) => {
   const { campaignId, reviewPrompts, onPromptsGenerated } = context;
   
   try {
-    // Step 1: Content Generation
-    let prompts;
-    if (context.engine === 'seedance') {
-      prompts = await seedanceDirector(context);
-    } else {
-      prompts = await contentAgent(context);
-    }
+    // Step 1: Content Generation (Now using Seedance Director by default)
+    const prompts = await seedanceDirector(context);
     
     if (reviewPrompts && onPromptsGenerated) {
       // Pause for human review
@@ -225,7 +242,15 @@ export const runOrchestrator = async (context: OrchestrationContext) => {
 
     // Step 3: Scheduling
     if (createdPosts.length > 0) {
-      await schedulingAgent(createdPosts, context.platforms, context);
+      if (context.startDate && context.endDate) {
+        await schedulingAgent(createdPosts, context.platforms, context);
+      } else {
+        for (const post of createdPosts) {
+          try {
+            await updateDoc(doc(db, 'posts', post.id), { status: 'draft' });
+          } catch (e) {}
+        }
+      }
     }
 
     // Finalize Campaign
@@ -252,7 +277,15 @@ export const resumeOrchestrator = async (prompts: any[], context: OrchestrationC
 
     // Step 3: Scheduling
     if (createdPosts.length > 0) {
-      await schedulingAgent(createdPosts, context.platforms, context);
+      if (context.startDate && context.endDate) {
+        await schedulingAgent(createdPosts, context.platforms, context);
+      } else {
+        for (const post of createdPosts) {
+          try {
+            await updateDoc(doc(db, 'posts', post.id), { status: 'draft' });
+          } catch (e) {}
+        }
+      }
     }
 
     // Finalize Campaign

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Loader2, Video as VideoIcon } from 'lucide-react';
-import { auth, db } from '../lib/firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { getUserApiKey } from '../lib/gemini';
 
 interface VideoPlayerProps {
   src: string;
@@ -24,21 +23,15 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
         return;
       }
 
-      // If it's already a blob or data URL, use it directly
-      if (src.startsWith('blob:') || src.startsWith('data:')) {
+      // If it's already a blob or data URL, or a local/relative path, use it directly
+      if (src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('/') || !src.startsWith('http')) {
         setVideoUrl(src);
         setLoading(false);
         return;
       }
 
       try {
-        let userApiKey = null;
-        if (auth.currentUser) {
-          const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
-          if (userDoc.exists() && userDoc.data().geminiApiKey) {
-            userApiKey = userDoc.data().geminiApiKey;
-          }
-        }
+        const userApiKey = await getUserApiKey();
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',

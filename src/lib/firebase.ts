@@ -1,11 +1,109 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, Auth } from 'firebase/auth';
 import { getFirestore, doc, setDoc, getDoc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+export const realAuth = getAuth(app);
+
+let demoUser: any = null;
+const authListeners = new Set<any>();
+
+export const setDemoUser = (user: any) => {
+  demoUser = user;
+  authListeners.forEach(listener => {
+    try {
+      listener(user);
+    } catch (err) {
+      console.error("Error calling auth listener:", err);
+    }
+  });
+};
+
+// Export a Proxy of realAuth for the App's own code so it seamlessly sees the demo user
+export const auth = new Proxy(realAuth, {
+  get(target, prop, receiver) {
+    if (prop === 'currentUser') {
+      return demoUser || target.currentUser;
+    }
+    if (prop === 'onAuthStateChanged') {
+      return (nextOrObserver: any, error?: any, completed?: any) => {
+        const callback = typeof nextOrObserver === 'function' ? nextOrObserver : nextOrObserver?.next;
+        if (callback) {
+          authListeners.add(callback);
+          const currentUserValue = demoUser || target.currentUser;
+          setTimeout(() => {
+            try {
+              callback(currentUserValue);
+            } catch (e) {
+              console.error("Error calling auth listener:", e);
+            }
+          }, 0);
+        }
+        
+        // Also register with the real firebase auth in case it changes
+        const unsubscribe = target.onAuthStateChanged((user) => {
+          if (!demoUser) {
+            try {
+              callback?.(user);
+            } catch (e) {
+              console.error("Error calling auth listener on real state change:", e);
+            }
+          }
+        }, error, completed);
+
+        return () => {
+          if (callback) {
+            authListeners.delete(callback);
+          }
+          unsubscribe();
+        };
+      };
+    }
+    if (prop === 'onIdTokenChanged') {
+      return (nextOrObserver: any, error?: any, completed?: any) => {
+        const callback = typeof nextOrObserver === 'function' ? nextOrObserver : nextOrObserver?.next;
+        if (callback) {
+          authListeners.add(callback);
+          const currentUserValue = demoUser || target.currentUser;
+          setTimeout(() => {
+            try {
+              callback(currentUserValue);
+            } catch (e) {
+              console.error("Error calling token listener:", e);
+            }
+          }, 0);
+        }
+
+        // Also register with the real firebase auth in case it changes
+        const unsubscribe = target.onIdTokenChanged((user) => {
+          if (!demoUser) {
+            try {
+              callback?.(user);
+            } catch (e) {
+              console.error("Error calling token listener on real state change:", e);
+            }
+          }
+        }, error, completed);
+
+        return () => {
+          if (callback) {
+            authListeners.delete(callback);
+          }
+          unsubscribe();
+        };
+      };
+    }
+    
+    // Default: forward to the real Auth object
+    const value = Reflect.get(target, prop, receiver);
+    if (typeof value === 'function') {
+      return value.bind(target);
+    }
+    return value;
+  }
+}) as any as Auth;
 
 async function testConnection() {
   try {
@@ -21,7 +119,7 @@ testConnection();
 export const signInWithGoogle = async () => {
   const provider = new GoogleAuthProvider();
   try {
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(realAuth, provider);
     const user = result.user;
     
     // Check if user exists, if not create them
@@ -45,7 +143,7 @@ export const signInWithGoogle = async () => {
 
 export const logOut = async () => {
   try {
-    await signOut(auth);
+    await signOut(realAuth);
   } catch (error) {
     console.error("Error signing out", error);
     throw error;

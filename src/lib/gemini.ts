@@ -1,8 +1,9 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { auth, db } from "./firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { doc, getDoc, collection, getDocs, query } from "firebase/firestore";
+import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from "./constants";
 
-async function getUserApiKey(): Promise<string | null> {
+export async function getUserApiKey(): Promise<string | null> {
   if (!auth.currentUser) return null;
   try {
     const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
@@ -15,7 +16,35 @@ async function getUserApiKey(): Promise<string | null> {
   return null;
 }
 
-export async function generatePostContent(productName: string, productDescription: string, platforms: string[], brandGuidelines: string, productCategory?: string, recentDimensions?: string, maxRetries = 3) {
+export async function getUserFalApiKey(): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  try {
+    const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
+    if (userDoc.exists() && userDoc.data().falApiKey) {
+      return userDoc.data().falApiKey;
+    }
+  } catch (error) {
+    console.error("Error fetching user Fal API key:", error);
+  }
+  return null;
+}
+
+async function getGlobalAiSettings() {
+  try {
+    const settingsDoc = await getDoc(doc(db, 'settings', 'ai_models'));
+    if (settingsDoc.exists()) {
+      return settingsDoc.data();
+    }
+  } catch (err) {
+    console.error("Error fetching global AI settings:", err);
+  }
+  return { 
+    defaultImageModel: DEFAULT_IMAGE_MODEL, 
+    defaultVideoModel: DEFAULT_VIDEO_MODEL 
+  };
+}
+
+export async function generatePostContent(productName: string, productDescription: string, platforms: string[], brandGuidelines: string, productCategory?: string, recentDimensions?: string, maxRetries = 3, additionalInstructions?: string) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
   
@@ -29,7 +58,7 @@ export async function generatePostContent(productName: string, productDescriptio
       const response = await fetch('/api/generate-post-content', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ productName, productDescription, platforms, brandGuidelines, productCategory, recentDimensions })
+        body: JSON.stringify({ productName, productDescription, platforms, brandGuidelines, productCategory, recentDimensions, additionalInstructions })
       });
       
       if (!response.ok) {
@@ -67,9 +96,27 @@ export async function generatePostContent(productName: string, productDescriptio
   throw new Error("فشل توليد المحتوى بعد عدة محاولات.");
 }
 
-export async function generateSeedancePrompts(productName: string, productDescription: string, maxRetries = 3) {
+export async function generateSeedancePrompts(
+  productName: string, 
+  productDescription: string, 
+  maxRetries = 3, 
+  additionalInstructions?: string,
+  productCategory?: string,
+  excludeTemplates?: string[],
+  videoModel?: string
+) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
+  
+  // Fetch custom templates from Firestore
+  let customTemplates: any[] = [];
+  try {
+    const q = query(collection(db, 'seedanceTemplates'));
+    const snapshot = await getDocs(q);
+    customTemplates = snapshot.docs.map(doc => doc.data());
+  } catch (err) {
+    console.error("Error fetching templates, will fallback to server defaults:", err);
+  }
   
   while (attempt < maxRetries) {
     try {
@@ -81,7 +128,15 @@ export async function generateSeedancePrompts(productName: string, productDescri
       const response = await fetch('/api/generate-seedance-prompts', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ productName, productDescription })
+        body: JSON.stringify({ 
+          productName, 
+          productDescription, 
+          customTemplates, 
+          additionalInstructions,
+          productCategory,
+          excludeTemplates,
+          videoModel
+        })
       });
       
       if (!response.ok) {
@@ -115,9 +170,35 @@ export async function generateSeedancePrompts(productName: string, productDescri
   throw new Error("فشل توليد المحتوى بعد عدة محاولات.");
 }
 
-export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9" = "9:16", referenceImageBase64?: string, maxRetries = 3) {
+async function compressImageBase64(base64Str: string, maxDimension: number = 800, quality: number = 0.8): Promise<string> {
+   return new Promise((resolve, reject) => {
+      if (typeof window === 'undefined') return resolve(base64Str);
+      const img = new Image();
+      img.onload = () => {
+         let w = img.width;
+         let h = img.height;
+         const ratio = Math.min(maxDimension / w, maxDimension / h);
+         if (ratio < 1) {
+            w = w * ratio;
+            h = h * ratio;
+         }
+         const canvas = document.createElement('canvas');
+         canvas.width = w;
+         canvas.height = h;
+         const ctx = canvas.getContext('2d');
+         ctx?.drawImage(img, 0, 0, w, h);
+         resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = reject;
+      img.src = base64Str;
+   });
+}
+
+export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9" = "9:16", referenceImageBase64?: string, maxRetries = 3, imageModel?: string) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
+  const globalSettings = await getGlobalAiSettings();
+  const modelToUse = imageModel || globalSettings.defaultImageModel;
 
   while (attempt < maxRetries) {
     try {
@@ -129,7 +210,7 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
       const response = await fetch('/api/generate-image', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ prompt, aspectRatio, referenceImageBase64 })
+        body: JSON.stringify({ prompt, aspectRatio, referenceImageBase64, model: modelToUse })
       });
       
       if (!response.ok) {
@@ -138,6 +219,9 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
       }
       
       const data = await response.json();
+      if (data.url && data.url.startsWith('data:image/')) {
+        return await compressImageBase64(data.url);
+      }
       return data.url;
     } catch (error: any) {
       console.error(`Error generating image (attempt ${attempt + 1}/${maxRetries}):`, error);
@@ -168,9 +252,12 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
   throw new Error("فشل توليد الصورة بعد عدة محاولات.");
 }
 
-export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel: 'veo3.1' | 'seedance2.0' = 'veo3.1') {
+export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel?: string) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
+  const userFalApiKey = await getUserFalApiKey();
+  const globalSettings = await getGlobalAiSettings();
+  const modelToUse = videoModel || globalSettings.defaultVideoModel;
   
   while (attempt < maxRetries) {
     try {
@@ -178,13 +265,16 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       if (userApiKey) {
         headers['x-user-api-key'] = userApiKey;
       }
+      if (userFalApiKey) {
+        headers['x-user-fal-key'] = userFalApiKey;
+      }
 
-      const endpoint = videoModel === 'seedance2.0' ? '/api/generate-video-fal' : '/api/generate-video';
+      const endpoint = modelToUse === 'seedance-2.0' ? '/api/generate-video-fal' : '/api/generate-video';
 
       const response = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ imageBytesBase64, prompt, aspectRatio })
+        body: JSON.stringify({ imageBytesBase64, prompt, aspectRatio, model: modelToUse })
       });
       
       if (!response.ok) {
@@ -197,7 +287,48 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       }
       
       const data = await response.json();
-      return data.url;
+      
+      // If seedance (Fal) was used, it returns the final url directly
+      if (modelToUse === 'seedance-2.0') {
+        return data.url;
+      }
+
+      // Otherwise, we got an operationName and we poll the status endpoint
+      const operationName = data.operationName;
+      if (!operationName) {
+        throw new Error("Failed to receive operationName for video generation.");
+      }
+
+      console.log("Successfully started video generation. Polling operation:", operationName);
+      let done = false;
+      let finalUrl = "";
+
+      while (!done) {
+        await new Promise(resolve => setTimeout(resolve, 5000));
+
+        const statusResponse = await fetch('/api/generate-video-status', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ operationName })
+        });
+
+        if (!statusResponse.ok) {
+          const statusError = await statusResponse.json();
+          throw new Error(`فشل التحقق من حالة الفيدو: ${statusError.error || 'Unknown error'}`);
+        }
+
+        const statusData = await statusResponse.json();
+        if (statusData.error) {
+          throw new Error(`فشل توليد الفيديو: ${statusData.error}`);
+        }
+
+        if (statusData.done) {
+          done = true;
+          finalUrl = statusData.url;
+        }
+      }
+
+      return finalUrl;
     } catch (error: any) {
       console.error(`Error generating video (attempt ${attempt + 1}/${maxRetries}):`, error);
       

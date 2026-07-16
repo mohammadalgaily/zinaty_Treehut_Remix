@@ -61,13 +61,54 @@ export default function Products() {
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchProducts = async () => {
+  const seedInitialProducts = async (userId: string) => {
+    const defaultProducts = [
+      {
+        name: 'مقشر السكر بجوز الهند (Coco Colada)',
+        description: 'مقشر السكر اللطيف برائحة جوز الهند الاستوائية للحصول على بشرة ناعمة ومشرقة.',
+        category: 'scrub',
+        imageUrls: ['https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?auto=format&fit=crop&w=600&q=80'],
+        createdAt: new Date().toISOString(),
+        authorId: userId
+      },
+      {
+        name: 'مقشر السكر بالورد المغربي (Moroccan Rose)',
+        description: 'مقشر السكر بزيت الورد المغربي وزيت الأركان لترطيب عميق ورائحة زهرية ساحرة.',
+        category: 'scrub',
+        imageUrls: ['https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80'],
+        createdAt: new Date().toISOString(),
+        authorId: userId
+      },
+      {
+        name: 'زبدة الجسم بفيتامين سي (Vitamin C Body Butter)',
+        description: 'زبدة جسم غنية بفيتامين سي والنياسيناميد لتفتيح البشرة وترطيبها طوال اليوم.',
+        category: 'butter',
+        imageUrls: ['https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?auto=format&fit=crop&w=600&q=80'],
+        createdAt: new Date().toISOString(),
+        authorId: userId
+      }
+    ];
+
+    const added = [];
+    for (const prod of defaultProducts) {
+      const docRef = await addDoc(collection(db, 'products'), prod);
+      added.push({ id: docRef.id, ...prod });
+    }
+    return added;
+  };
+
+  const fetchProducts = async (userId: string) => {
     try {
       setErrorMsg(null);
       const q = query(collection(db, 'products'));
       const snapshot = await getDocs(q);
-      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
-      setProducts(data);
+      if (snapshot.empty) {
+        const seeded = await seedInitialProducts(userId);
+        setProducts(seeded);
+      } else {
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
+        setProducts(data);
+      }
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
         setErrorMsg("لقد استنفدت الحد اليومي المجاني لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً.");
@@ -84,7 +125,14 @@ export default function Products() {
   };
 
   useEffect(() => {
-    fetchProducts();
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        fetchProducts(user.uid);
+      } else {
+        setLoading(false);
+      }
+    });
+    return () => unsubscribe();
   }, []);
 
   const handleOpenAdd = () => {
@@ -128,7 +176,7 @@ export default function Products() {
       }
       
       setIsFormOpen(false);
-      fetchProducts();
+      fetchProducts(auth.currentUser.uid);
     } catch (error) {
       handleFirestoreError(error, editingId ? OperationType.UPDATE : OperationType.CREATE, 'products');
     }
@@ -137,9 +185,10 @@ export default function Products() {
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (!window.confirm('هل أنت متأكد من حذف هذا المنتج؟')) return;
+    if (!auth.currentUser) return;
     try {
       await deleteDoc(doc(db, 'products', id));
-      fetchProducts();
+      fetchProducts(auth.currentUser.uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `products/${id}`);
     }

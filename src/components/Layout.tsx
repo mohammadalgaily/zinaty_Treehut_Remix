@@ -9,7 +9,8 @@ import {
   LogOut,
   Sparkles,
   Palette,
-  FileVideo
+  FileVideo,
+  ShieldAlert
 } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext';
 import { motion } from 'framer-motion';
@@ -25,6 +26,7 @@ export default function Layout() {
     { to: '/products', icon: Package, label: 'المنتجات' },
     { to: '/brand-settings', icon: Palette, label: 'هوية العلامة' },
     { to: '/settings', icon: Settings, label: 'الإعدادات والترقيات' },
+    { to: '/super-admin', icon: ShieldAlert, label: 'المدير العام' },
   ];
 
   return (
