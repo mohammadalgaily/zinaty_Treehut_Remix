@@ -43,11 +43,22 @@ export default function Calendar() {
         setErrorMsg(null);
         const q = query(
           collection(db, 'posts'),
-          where('authorId', '==', auth.currentUser.uid),
-          orderBy('createdAt', 'desc')
+          where('authorId', '==', auth.currentUser.uid)
         );
         const snapshot = await getDocs(q);
-        setPosts(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post)));
+        const fetchedPosts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
+
+        const parseDate = (val: any) => {
+          if (!val) return 0;
+          if (typeof val === 'string') return new Date(val).getTime() || 0;
+          if (val && typeof val.toDate === 'function') return val.toDate().getTime() || 0;
+          if (val && typeof val.seconds === 'number') return val.seconds * 1000;
+          const t = new Date(val).getTime();
+          return isNaN(t) ? 0 : t;
+        };
+
+        fetchedPosts.sort((a, b) => parseDate(b.createdAt) - parseDate(a.createdAt));
+        setPosts(fetchedPosts);
       } catch (error: any) {
         if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
           setErrorMsg("لقد استنفدت الحد اليومي المجاني لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً.");

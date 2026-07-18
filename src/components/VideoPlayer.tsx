@@ -17,15 +17,22 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
     let objectUrl: string | null = null;
 
     const fetchVideo = async () => {
-      if (!src) {
+      let currentSrc = src;
+      if (!currentSrc) {
         setLoading(false);
         setError(true);
         return;
       }
 
+      // If the URL contains /api/, normalize it to a relative path to avoid hostname/port mismatch
+      const apiIndex = currentSrc.indexOf('/api/');
+      if (apiIndex !== -1) {
+        currentSrc = currentSrc.substring(apiIndex);
+      }
+
       // If it's already a blob or data URL, or a local/relative path, use it directly
-      if (src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('/') || !src.startsWith('http')) {
-        setVideoUrl(src);
+      if (currentSrc.startsWith('blob:') || currentSrc.startsWith('data:') || currentSrc.startsWith('/') || !currentSrc.startsWith('http')) {
+        setVideoUrl(currentSrc);
         setLoading(false);
         return;
       }
@@ -43,7 +50,7 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
         const response = await fetch('/api/proxy-video', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ url: src })
+          body: JSON.stringify({ url: currentSrc })
         });
 
         if (!response.ok) {
@@ -80,10 +87,21 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
     );
   }
 
+  const isGoogleFile = src?.includes('generativelanguage.googleapis.com');
+
   if (error || !videoUrl) {
     return (
-      <div className={`flex items-center justify-center bg-slate-100 text-slate-400 ${className}`}>
-        <VideoIcon size={32} />
+      <div className={`flex flex-col items-center justify-center p-4 bg-slate-900 text-slate-300 text-center ${className}`}>
+        <VideoIcon size={32} className="text-slate-500 mb-2" />
+        {isGoogleFile ? (
+          <div className="text-xs px-2 space-y-1">
+            <p className="font-medium text-amber-500">انتهت صلاحية الفيديو المؤقت</p>
+            <p className="text-[10px] text-slate-400">تحذف ملفات جوجل تلقائياً بعد 48 ساعة</p>
+            <p className="text-[10px] text-slate-500 mt-1">Temporary video expired (deleted after 48h)</p>
+          </div>
+        ) : (
+          <span className="text-xs text-slate-500">فشل في تشغيل الفيديو</span>
+        )}
       </div>
     );
   }
@@ -95,7 +113,12 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
       muted={!controls}
       loop={!controls}
       playsInline
+      autoPlay={!controls}
       controls={controls}
+      onError={(e) => {
+        console.error('Video player playback error on src:', videoUrl);
+        setError(true);
+      }}
       onMouseEnter={!controls ? (e) => e.currentTarget.play() : undefined}
       onMouseLeave={!controls ? (e) => e.currentTarget.pause() : undefined}
     />

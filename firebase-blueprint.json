@@ -128,7 +128,8 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "category": { "type": "string" },
-        "instruction": { "type": "string" }
+        "instruction": { "type": "string" },
+        "group": { "type": "string" }
       },
       "required": ["name", "category", "instruction"]
     }

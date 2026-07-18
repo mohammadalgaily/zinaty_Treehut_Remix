@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ShieldAlert, Plus, Trash2, Edit2, Save, X, CheckCircle, AlertCircle, Sparkles, MessageSquare, Wrench, BookOpen, Terminal, Settings, Activity, Send } from 'lucide-react';
+import { ShieldAlert, Plus, Trash2, Edit2, Save, X, CheckCircle, AlertCircle, Sparkles, MessageSquare, Wrench, BookOpen, Terminal, Settings, Activity, Send, Upload, Download, Check, FileJson } from 'lucide-react';
 import { collection, query, getDocs, addDoc, updateDoc, deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 
@@ -46,6 +46,13 @@ export default function SuperAdmin() {
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
+
+  // Import / Export & Bulk Delete States
+  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>([]);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [importMode, setImportMode] = useState<'append' | 'overwrite' | null>(null);
   
   // Custom notifications feedback
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -835,6 +842,8 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
       }
       setTemplates(templates.filter(t => t.id !== id));
       setDeleteConfirmId(null);
+      // Remove from selection if deleted
+      setSelectedTemplateIds(prev => prev.filter(item => item !== id));
       showSuccess("تم حذف القالب بنجاح من قاعدة البيانات.");
     } catch (error: any) {
       console.error("Error deleting", error);
@@ -844,6 +853,229 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
         if (parsed.error) errMsg = `خطأ في قاعدة البيانات: ${parsed.error}`;
       } catch (_) {}
       showError(errMsg);
+    }
+  };
+
+  const escapeCSVField = (val: any): string => {
+    if (val === undefined || val === null) return '';
+    let str = String(val);
+    if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
+      str = '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+  };
+
+  const parseCSV = (text: string): string[][] => {
+    const result: string[][] = [];
+    let row: string[] = [];
+    let inQuotes = false;
+    let currentField = '';
+    
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      const nextChar = text[i + 1];
+      
+      if (inQuotes) {
+        if (char === '"') {
+          if (nextChar === '"') {
+            currentField += '"';
+            i++; // skip next quote
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentField += char;
+        }
+      } else {
+        if (char === '"') {
+          inQuotes = true;
+        } else if (char === ',') {
+          row.push(currentField);
+          currentField = '';
+        } else if (char === '\r' || char === '\n') {
+          row.push(currentField);
+          currentField = '';
+          if (row.length > 0 && (row.length > 1 || row[0] !== '')) {
+            result.push(row);
+          }
+          row = [];
+          if (char === '\r' && nextChar === '\n') {
+            i++;
+          }
+        } else {
+          currentField += char;
+        }
+      }
+    }
+    
+    if (currentField !== '' || row.length > 0) {
+      row.push(currentField);
+      if (row.length > 0 && (row.length > 1 || row[0] !== '')) {
+        result.push(row);
+      }
+    }
+    
+    return result;
+  };
+
+  const handleExportTemplates = () => {
+    try {
+      const headers = ['name', 'category', 'instruction', 'group'];
+      const csvRows = [headers.join(',')];
+      
+      for (const t of templates) {
+        const row = [
+          escapeCSVField(t.name),
+          escapeCSVField(t.category),
+          escapeCSVField(t.instruction),
+          escapeCSVField(t.group || 'universal')
+        ];
+        csvRows.push(row.join(','));
+      }
+      
+      const csvString = csvRows.join('\n');
+      // Add UTF-8 BOM for Excel compatibility
+      const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvString], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `seedance_templates_export_${new Date().toISOString().split('T')[0]}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showSuccess("تم تصدير القوالب بنجاح بصيغة CSV.");
+    } catch (err: any) {
+      console.error("Error exporting templates:", err);
+      showError("حدث خطأ أثناء تصدير القوالب.");
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      setSelectedFile(e.target.files[0]);
+    }
+  };
+
+  const handleImportTemplates = async (mode: 'append' | 'overwrite') => {
+    if (!selectedFile) return;
+    setLoading(true);
+    try {
+      const text = await selectedFile.text();
+      const rows = parseCSV(text);
+      if (rows.length < 2) {
+        throw new Error("ملف CSV فارغ أو لا يحتوي على قوالب صالحة.");
+      }
+      
+      const headers = rows[0].map(h => h.replace(/^\ufeff/, '').trim().toLowerCase());
+      const nameIdx = headers.indexOf('name');
+      const categoryIdx = headers.indexOf('category');
+      const instructionIdx = headers.indexOf('instruction');
+      const groupIdx = headers.indexOf('group');
+      
+      if (nameIdx === -1 || instructionIdx === -1) {
+        throw new Error("ملف CSV غير صالح. يجب أن يحتوي على أعمدة بالأسماء التالية على الأقل: 'name' و 'instruction'.");
+      }
+
+      const validTemplates: Omit<SeedanceTemplate, 'id'>[] = [];
+      for (let i = 1; i < rows.length; i++) {
+        const row = rows[i];
+        if (row.length === 0) continue;
+        
+        const name = row[nameIdx]?.trim();
+        const instruction = row[instructionIdx]?.trim();
+        if (!name || !instruction) {
+          continue; // Skip lines missing name or instruction
+        }
+        
+        const category = categoryIdx !== -1 && row[categoryIdx] ? row[categoryIdx].trim() : 'general';
+        const group = groupIdx !== -1 && row[groupIdx] ? row[groupIdx].trim() : 'universal';
+        
+        validTemplates.push({
+          name,
+          category: category as any,
+          instruction,
+          group: group as any
+        });
+      }
+
+      if (validTemplates.length === 0) {
+        throw new Error("لم يتم العثور على أي قوالب صالحة في الملف المستورد (تأكد من وجود اسم وتوجيهات لكل قالب).");
+      }
+
+      if (mode === 'overwrite') {
+        const q = query(collection(db, 'seedanceTemplates'));
+        const snapshot = await getDocs(q);
+        for (const docSnap of snapshot.docs) {
+          await deleteDoc(doc(db, 'seedanceTemplates', docSnap.id));
+        }
+      }
+
+      const added: SeedanceTemplate[] = [];
+      for (const tpl of validTemplates) {
+        let docRef;
+        try {
+          docRef = await addDoc(collection(db, 'seedanceTemplates'), tpl);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'seedanceTemplates');
+          throw err;
+        }
+        added.push({ id: docRef.id, ...tpl });
+      }
+
+      if (mode === 'overwrite') {
+        setTemplates(added);
+      } else {
+        setTemplates(prev => [...prev, ...added]);
+      }
+
+      showSuccess(`تم استيراد ${validTemplates.length} قالب بنجاح من ملف CSV (${mode === 'overwrite' ? 'استبدال كامل' : 'دمج وإضافة'}).`);
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (err: any) {
+      console.error("Error importing templates:", err);
+      showError(err.message || "حدث خطأ أثناء استيراد القوالب.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleSelectTemplate = (id: string) => {
+    setSelectedTemplateIds(prev => 
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    const allIds = templates.map(t => t.id).filter(Boolean) as string[];
+    if (selectedTemplateIds.length === allIds.length) {
+      setSelectedTemplateIds([]);
+    } else {
+      setSelectedTemplateIds(allIds);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedTemplateIds.length === 0) return;
+    setLoading(true);
+    setBulkDeleteConfirm(false);
+    try {
+      await Promise.all(selectedTemplateIds.map(async (id) => {
+        try {
+          await deleteDoc(doc(db, 'seedanceTemplates', id));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `seedanceTemplates/${id}`);
+          throw err;
+        }
+      }));
+      setTemplates(prev => prev.filter(t => !t.id || !selectedTemplateIds.includes(t.id)));
+      setSelectedTemplateIds([]);
+      showSuccess(`تم حذف ${selectedTemplateIds.length} قوالب بنجاح.`);
+    } catch (err: any) {
+      console.error("Error bulk deleting templates:", err);
+      showError("حدث خطأ أثناء الحذف الجماعي للقوالب.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -965,6 +1197,118 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
             </div>
           </div>
 
+          {/* Import/Export & Bulk Actions Panel */}
+          <div className="bg-slate-50 rounded-xl p-4 border border-border-custom mb-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              {/* Export/Import Buttons */}
+              <div className="flex items-center gap-3 flex-wrap">
+                <button
+                  onClick={handleExportTemplates}
+                  className="bg-white border border-border-custom hover:border-primary text-text-dark px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 cursor-pointer"
+                  title="تصدير جميع القوالب الحالية كملف CSV"
+                >
+                  <Download size={16} className="text-primary" />
+                  تصدير القوالب (Export CSV)
+                </button>
+
+                <div className="relative">
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileChange}
+                    accept=".csv"
+                    className="hidden"
+                    id="import-file-input"
+                  />
+                  <label
+                    htmlFor="import-file-input"
+                    className="bg-white border border-border-custom hover:border-primary text-text-dark px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 cursor-pointer"
+                  >
+                    <Upload size={16} className="text-primary" />
+                    {selectedFile ? selectedFile.name : "اختر ملف CSV لاستيراد القوالب (Import)"}
+                  </label>
+                </div>
+
+                {selectedFile && (
+                  <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-xl">
+                    <span className="text-xs text-indigo-700 font-bold">طريقة الاستيراد:</span>
+                    <button
+                      onClick={() => handleImportTemplates('append')}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer"
+                    >
+                      دمج مع الحالي (Merge)
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (confirm("تحذير: هذا الخيار سيقوم بحذف جميع القوالب الحالية في قاعدة البيانات واستبدالها بالقوالب الموجودة في الملف. هل أنت متأكد؟")) {
+                          handleImportTemplates('overwrite');
+                        }
+                      }}
+                      className="bg-danger hover:opacity-90 text-white text-xs px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer"
+                    >
+                      استبدال الكل (Overwrite)
+                    </button>
+                    <button
+                      onClick={() => {
+                        setSelectedFile(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
+                      }}
+                      className="text-text-light hover:text-text-dark text-xs font-semibold px-2"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Bulk Selection and Delete Control */}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleToggleSelectAll}
+                  className="bg-white border border-border-custom hover:bg-slate-50 text-text-dark px-3.5 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={templates.length > 0 && selectedTemplateIds.length === templates.length}
+                    onChange={() => {}} // Controlled by button click
+                    className="rounded text-primary focus:ring-primary h-4 w-4 border-slate-300 pointer-events-none"
+                  />
+                  <span>تحديد الكل ({templates.length})</span>
+                </button>
+
+                {selectedTemplateIds.length > 0 && (
+                  <>
+                    {bulkDeleteConfirm ? (
+                      <div className="flex items-center gap-2 bg-danger-light border border-danger px-3 py-1.5 rounded-xl">
+                        <span className="text-xs text-danger font-bold">تأكيد حذف {selectedTemplateIds.length} قوالب؟</span>
+                        <button
+                          onClick={handleBulkDelete}
+                          className="bg-danger hover:opacity-95 text-white text-xs px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer"
+                        >
+                          نعم، احذف المحدد
+                        </button>
+                        <button
+                          onClick={() => setBulkDeleteConfirm(false)}
+                          className="bg-white border border-border-custom hover:bg-slate-50 text-text-light text-xs px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => setBulkDeleteConfirm(true)}
+                        className="bg-danger-light border border-danger text-danger hover:bg-danger hover:text-white px-4 py-2 rounded-xl text-sm font-medium transition-colors flex items-center gap-2 cursor-pointer animate-pulse"
+                      >
+                        <Trash2 size={16} />
+                        حذف المحدد ({selectedTemplateIds.length})
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
           {loading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -972,8 +1316,20 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
           ) : (
             <div className="space-y-4">
               {templates.map(template => (
-                <div key={template.id} className="border border-border-custom rounded-xl p-5 hover:border-primary-light transition-colors bg-slate-50">
-                  <div className="flex justify-between items-start flex-wrap gap-4">
+                <div key={template.id} className="border border-border-custom rounded-xl p-5 hover:border-primary-light transition-colors bg-slate-50 flex items-start gap-4">
+                  {/* Select Checkbox */}
+                  {template.id && (
+                    <div className="pt-1.5 flex-shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedTemplateIds.includes(template.id)}
+                        onChange={() => handleToggleSelectTemplate(template.id!)}
+                        className="rounded text-primary focus:ring-primary h-5 w-5 border-slate-300 cursor-pointer transition-all"
+                      />
+                    </div>
+                  )}
+                  
+                  <div className="flex-1 flex justify-between items-start flex-wrap gap-4">
                     <div>
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
                         <span className="text-xs font-bold text-primary bg-primary-light px-2 py-0.5 rounded-md">

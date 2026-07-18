@@ -76,11 +76,21 @@ export default function ContentLibrary() {
       setErrorMsg(null);
       const q = query(
         collection(db, 'posts'),
-        where('authorId', '==', auth.currentUser.uid),
-        orderBy('createdAt', 'desc')
+        where('authorId', '==', auth.currentUser.uid)
       );
       const snapshot = await getDocs(q);
       const fetchedPosts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
+      
+      const parseDate = (val: any) => {
+        if (!val) return 0;
+        if (typeof val === 'string') return new Date(val).getTime() || 0;
+        if (val && typeof val.toDate === 'function') return val.toDate().getTime() || 0;
+        if (val && typeof val.seconds === 'number') return val.seconds * 1000;
+        const t = new Date(val).getTime();
+        return isNaN(t) ? 0 : t;
+      };
+
+      fetchedPosts.sort((a, b) => parseDate(b.createdAt) - parseDate(a.createdAt));
       setPosts(fetchedPosts);
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
@@ -450,8 +460,16 @@ export default function ContentLibrary() {
   const libraryItems = originalLibraryItems
     .filter(item => filterType === 'all' || item.mediaType === filterType)
     .sort((a, b) => {
-      const dateA = new Date(a.post.createdAt || 0).getTime();
-      const dateB = new Date(b.post.createdAt || 0).getTime();
+      const parseDate = (val: any) => {
+        if (!val) return 0;
+        if (typeof val === 'string') return new Date(val).getTime() || 0;
+        if (val && typeof val.toDate === 'function') return val.toDate().getTime() || 0;
+        if (val && typeof val.seconds === 'number') return val.seconds * 1000;
+        const t = new Date(val).getTime();
+        return isNaN(t) ? 0 : t;
+      };
+      const dateA = parseDate(a.post.createdAt);
+      const dateB = parseDate(b.post.createdAt);
       return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
     });
 

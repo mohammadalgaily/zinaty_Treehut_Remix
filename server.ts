@@ -799,7 +799,23 @@ Hard cut to a close-up shot directly over sparkling blue swimming pool water. Tw
             });
           }
 
-          const templatesSummary = availableTemplates.map((t, idx) => `ID: ${idx}, Name: "${t.name}"
+          const cleanName = (name: string) => name.replace(/['"“”]/g, '').trim().toLowerCase();
+
+          // Physically filter out the excluded templates from availableTemplates for the LLM prompt
+          let templatesForLLM = [...availableTemplates];
+          if (excludeTemplates && excludeTemplates.length > 0) {
+            const unused = availableTemplates.filter(t => {
+              const tNameClean = cleanName(t.name);
+              return !excludeTemplates.some((ex: string) => cleanName(ex) === tNameClean);
+            });
+            if (unused.length > 0) {
+              templatesForLLM = unused;
+            }
+          }
+
+          console.log(`[Seedance Director] Category: ${category}. Total available: ${availableTemplates.length}. Excluded: ${JSON.stringify(excludeTemplates)}. Sent to LLM: ${templatesForLLM.length}`);
+
+          const templatesSummary = templatesForLLM.map((t, idx) => `ID: ${idx}, Name: "${t.name}"
 --- INSTRUCTION START ---
 ${t.instruction}
 --- INSTRUCTION END ---`).join('\n\n');
@@ -888,7 +904,9 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
           if (!text) throw new Error("No text returned from Gemini");
           
           const parsed = JSON.parse(text);
-          const foundTemplate = availableTemplates.find(t => t.name === parsed.selectedTemplateName) || availableTemplates[0];
+          const cleanSelectedName = parsed.selectedTemplateName ? cleanName(parsed.selectedTemplateName) : '';
+          const foundTemplate = availableTemplates.find(t => cleanName(t.name) === cleanSelectedName) || availableTemplates[0];
+          console.log(`[Seedance Director] Selected template: "${foundTemplate.name}"`);
           const selectedTemplate = foundTemplate.instruction;
           
           // Double-layer robust extraction: 
@@ -1256,7 +1274,41 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
           return res.json({ done: true, error: "No video URI was returned in completed operation" });
         }
 
-        return res.json({ done: true, url: downloadLink });
+        // Save standard Veo video locally to preserve it permanently
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const tmpDir = path.join(process.cwd(), 'tmp_videos');
+          if (!fs.existsSync(tmpDir)) {
+            fs.mkdirSync(tmpDir, { recursive: true });
+          }
+
+          const cleanId = operationName.replace(/[^a-zA-Z0-9_\-]/g, '-');
+          const filePath = path.join(tmpDir, `video-${cleanId}.mp4`);
+
+          console.log(`Downloading standard Veo video from Google API to local path: ${filePath}`);
+          
+          let urlObj = new URL(downloadLink);
+          if (!urlObj.searchParams.has('alt')) {
+            urlObj.searchParams.set('alt', 'media');
+          }
+          urlObj.searchParams.set('key', apiKey);
+
+          const responseVideo = await fetch(urlObj.toString(), { redirect: 'follow' });
+          if (!responseVideo.ok) {
+            throw new Error(`Failed to download video from Google API: ${responseVideo.status} ${responseVideo.statusText}`);
+          }
+
+          const videoBuffer = Buffer.from(await responseVideo.arrayBuffer());
+          fs.writeFileSync(filePath, videoBuffer);
+          console.log(`Saved Veo video to local path: ${filePath}`);
+
+          return res.json({ done: true, url: `/api/video-data/${cleanId}` });
+        } catch (downloadErr: any) {
+          console.error("Error downloading standard Veo video locally:", downloadErr);
+          // Fallback to direct link if download failed
+          return res.json({ done: true, url: downloadLink });
+        }
       }
 
       return res.json({ done: false });
@@ -1321,7 +1373,36 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
         }
 
         console.log("Fal AI completed successfully:", result.data.video.url);
-        return res.json({ url: result.data.video.url });
+        
+        // Save Fal video locally to preserve it permanently
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const tmpDir = path.join(process.cwd(), 'tmp_videos');
+          if (!fs.existsSync(tmpDir)) {
+            fs.mkdirSync(tmpDir, { recursive: true });
+          }
+
+          // Generate a unique ID for the Fal video file to keep it organized and unique
+          const uniqueId = `fal-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
+          const filePath = path.join(tmpDir, `video-${uniqueId}.mp4`);
+
+          console.log(`Downloading Fal video from ${result.data.video.url} to local path: ${filePath}`);
+          const responseVideo = await fetch(result.data.video.url);
+          if (!responseVideo.ok) {
+            throw new Error(`Failed to download video from Fal CDN: ${responseVideo.status} ${responseVideo.statusText}`);
+          }
+
+          const videoBuffer = Buffer.from(await responseVideo.arrayBuffer());
+          fs.writeFileSync(filePath, videoBuffer);
+          console.log(`Saved Fal video to local path: ${filePath}`);
+
+          return res.json({ url: `/api/video-data/${uniqueId}` });
+        } catch (downloadErr: any) {
+          console.error("Error downloading Fal video locally:", downloadErr);
+          // Fallback to direct link if download failed
+          return res.json({ url: result.data.video.url });
+        }
       } catch (falError: any) {
         console.error("Fal AI SDK Error:", falError);
         // If it's a 403, it's likely the key or quota

@@ -142,7 +142,8 @@ service cloud.firestore {
              data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
              data.category is string && data.category.size() > 0 && data.category.size() < 100 &&
              data.instruction is string && data.instruction.size() < 50000 &&
-             (!('id' in data) || (data.id is string && data.id.size() < 100));
+             (!('id' in data) || (data.id is string && data.id.size() < 100)) &&
+             (!('group' in data) || (data.group is string && data.group.size() < 100));
     }
 
     // ===============================================================
@@ -197,17 +198,20 @@ service cloud.firestore {
 
     match /seedanceTemplates/{templateId} {
       allow read: if true;
-      allow write: if isAuthenticated() && isValidId(templateId) && isValidSeedanceTemplate(request.resource.data);
+      allow create, update: if isAuthenticated() && isValidId(templateId) && isValidSeedanceTemplate(request.resource.data);
+      allow delete: if isAuthenticated() && isValidId(templateId);
     }
 
     match /agentSkills/{skillId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidId(skillId) && isValidAgentSkill(request.resource.data);
+      allow create, update: if isAuthenticated() && isValidId(skillId) && isValidAgentSkill(request.resource.data);
+      allow delete: if isAuthenticated() && isValidId(skillId);
     }
 
     match /agentTools/{toolId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && isValidId(toolId) && isValidAgentTool(request.resource.data);
+      allow create, update: if isAuthenticated() && isValidId(toolId) && isValidAgentTool(request.resource.data);
+      allow delete: if isAuthenticated() && isValidId(toolId);
     }
 
     match /settings/{settingId} {
