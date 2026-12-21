@@ -1,3 +1,4 @@
+import { APP_BUILD } from '../lib/release';
 import React, { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { 
@@ -64,7 +65,7 @@ export default function Layout() {
             <Sparkles size={16} />
           </div>
           <div>
-            <span className="font-bold text-lg text-slate-800 block leading-tight">Treehutshea</span>
+            <span className="font-bold text-lg text-slate-800 block leading-tight">Treehutshea <bdi dir="ltr" className="text-[10px] font-medium text-slate-500" title="إصدار التطبيق">{APP_BUILD}</bdi></span>
             <span className="text-[10px] text-slate-500 block">أتمتة إنتاج الإعلانات</span>
           </div>
         </div>
@@ -102,7 +103,7 @@ export default function Layout() {
                     <Sparkles size={18} />
                   </div>
                   <div>
-                    <span className="font-bold text-base text-slate-800 block">Treehutshea</span>
+                    <span className="font-bold text-base text-slate-800 block">Treehutshea <bdi dir="ltr" className="text-[10px] font-medium text-slate-500" title="إصدار التطبيق">{APP_BUILD}</bdi></span>
                     <span className="text-[10px] text-slate-500">أتمتة إنتاج الإعلانات</span>
                   </div>
                 </div>
@@ -193,7 +194,7 @@ export default function Layout() {
               exit={{ opacity: 0, x: -10 }}
               className="flex flex-col min-w-0"
             >
-              <h1 className="font-bold text-xl text-slate-800 tracking-tight truncate">Treehutshea</h1>
+              <h1 className="font-bold text-xl text-slate-800 tracking-tight truncate">Treehutshea <bdi dir="ltr" className="text-[10px] font-medium text-slate-500" title="إصدار التطبيق">{APP_BUILD}</bdi></h1>
               <p className="text-xs text-slate-500 font-medium truncate">أتمتة إنتاج الإعلانات</p>
             </motion.div>
           )}
