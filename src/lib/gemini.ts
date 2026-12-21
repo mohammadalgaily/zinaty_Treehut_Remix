@@ -298,7 +298,7 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
   throw new Error("فشل توليد الصورة بعد عدة محاولات.");
 }
 
-export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel?: string, postId?: string) {
+export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel?: string, postId?: string, durationSeconds?: number) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
   const userFalApiKey = await getUserFalApiKey();
@@ -326,7 +326,7 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       const response = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ imageBytesBase64: compactImage, prompt, aspectRatio, model: modelToUse, postId })
+        body: JSON.stringify({ imageBytesBase64: compactImage, prompt, aspectRatio, model: modelToUse, postId, durationSeconds })
       });
       
       const data = await safeParseJson(response);
