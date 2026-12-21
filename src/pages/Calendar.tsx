@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Video, Image as ImageIcon, FileText, CheckCircle2, Clock, XCircle, CalendarDays, Smartphone, Wand2, Loader2 } from 'lucide-react';
 import VideoPlayer from '../components/VideoPlayer';
 import { generateVideo } from '../lib/gemini';
+import { inferVideoModelFromPost } from '../lib/constants';
 
 interface Post {
   id: string;
@@ -20,7 +21,12 @@ interface Post {
   script: string;
   imagePrompt: string;
   imageUrl?: string;
+  imageGeneratedAt?: string;
   videoUrl?: string;
+  videoGeneratedAt?: string;
+  videoModel?: string;
+  templateCode?: string;
+  templateName?: string;
   videoStatus?: 'pending' | 'generating' | 'completed' | 'failed';
   videoPrompt?: string;
   scheduledDate?: string;
@@ -46,7 +52,7 @@ export default function Calendar() {
           where('authorId', '==', auth.currentUser.uid)
         );
         const snapshot = await getDocs(q);
-        const fetchedPosts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Post));
+        const fetchedPosts = snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id } as Post));
 
         const parseDate = (val: any) => {
           if (!val) return 0;
@@ -94,7 +100,7 @@ export default function Calendar() {
       }
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
-        alert("لقد استنفدت الحد اليومي المجاني لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً.");
+        setErrorMsg("لقد استنفدت الحد اليومي المجاني لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً.");
       } else {
         try {
           handleFirestoreError(error, OperationType.UPDATE, `posts/${postId}`);
@@ -107,35 +113,37 @@ export default function Calendar() {
 
   const handleGenerateVideo = async (post: Post) => {
     if (!post.imageUrl || !post.videoPrompt) {
-      alert('الصورة الافتتاحية أو وصف الفيديو غير متوفر.');
+      setErrorMsg('الصورة الافتتاحية أو وصف الفيديو غير متوفر.');
       return;
     }
     
     setGeneratingVideoId(post.id);
+    setErrorMsg(null);
     try {
       await updateDoc(doc(db, 'posts', post.id), { videoStatus: 'generating' });
       setPosts(posts.map(p => p.id === post.id ? { ...p, videoStatus: 'generating' } : p));
       if (selectedPost?.id === post.id) setSelectedPost({ ...selectedPost, videoStatus: 'generating' });
       
-      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16");
+      const modelToUse = inferVideoModelFromPost(post);
+      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16", 3, modelToUse, post.id);
+      const videoGeneratedAt = new Date().toISOString();
       
       await updateDoc(doc(db, 'posts', post.id), { 
         videoUrl, 
-        videoStatus: 'completed' 
+        videoStatus: 'completed',
+        videoGeneratedAt,
+        videoModel: modelToUse
       });
-      setPosts(posts.map(p => p.id === post.id ? { ...p, videoUrl, videoStatus: 'completed' } : p));
-      if (selectedPost?.id === post.id) setSelectedPost({ ...selectedPost, videoUrl, videoStatus: 'completed' });
+      setPosts(posts.map(p => p.id === post.id ? { ...p, videoUrl, videoStatus: 'completed', videoGeneratedAt, videoModel: modelToUse } : p));
+      if (selectedPost?.id === post.id) setSelectedPost({ ...selectedPost, videoUrl, videoStatus: 'completed', videoGeneratedAt, videoModel: modelToUse });
     } catch (error: any) {
-      console.error("Video generation failed:", error);
-      alert(error.message || "حدث خطأ أثناء توليد الفيديو.");
+      setErrorMsg(error?.message || "حدث خطأ أثناء توليد الفيديو.");
       
       const isDbQuota = error.message?.includes('quota') || error.message?.includes('resource-exhausted');
       if (!isDbQuota) {
         try {
           await updateDoc(doc(db, 'posts', post.id), { videoStatus: 'failed' });
-        } catch (e) {
-          console.error("Failed to update status to failed:", e);
-        }
+        } catch (_e) {}
       }
       setPosts(posts.map(p => p.id === post.id ? { ...p, videoStatus: 'failed' } : p));
       if (selectedPost?.id === post.id) setSelectedPost({ ...selectedPost, videoStatus: 'failed' });

@@ -61,54 +61,13 @@ export default function Products() {
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const seedInitialProducts = async (userId: string) => {
-    const defaultProducts = [
-      {
-        name: 'مقشر السكر بجوز الهند (Coco Colada)',
-        description: 'مقشر السكر اللطيف برائحة جوز الهند الاستوائية للحصول على بشرة ناعمة ومشرقة.',
-        category: 'scrub',
-        imageUrls: ['https://images.unsplash.com/photo-1608248597279-f99d160bfcbc?auto=format&fit=crop&w=600&q=80'],
-        createdAt: new Date().toISOString(),
-        authorId: userId
-      },
-      {
-        name: 'مقشر السكر بالورد المغربي (Moroccan Rose)',
-        description: 'مقشر السكر بزيت الورد المغربي وزيت الأركان لترطيب عميق ورائحة زهرية ساحرة.',
-        category: 'scrub',
-        imageUrls: ['https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80'],
-        createdAt: new Date().toISOString(),
-        authorId: userId
-      },
-      {
-        name: 'زبدة الجسم بفيتامين سي (Vitamin C Body Butter)',
-        description: 'زبدة جسم غنية بفيتامين سي والنياسيناميد لتفتيح البشرة وترطيبها طوال اليوم.',
-        category: 'butter',
-        imageUrls: ['https://images.unsplash.com/photo-1601049541289-9b1b7bbbfe19?auto=format&fit=crop&w=600&q=80'],
-        createdAt: new Date().toISOString(),
-        authorId: userId
-      }
-    ];
-
-    const added = [];
-    for (const prod of defaultProducts) {
-      const docRef = await addDoc(collection(db, 'products'), prod);
-      added.push({ id: docRef.id, ...prod });
-    }
-    return added;
-  };
-
   const fetchProducts = async (userId: string) => {
     try {
       setErrorMsg(null);
       const q = query(collection(db, 'products'));
       const snapshot = await getDocs(q);
-      if (snapshot.empty) {
-        const seeded = await seedInitialProducts(userId);
-        setProducts(seeded);
-      } else {
-        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
-        setProducts(data);
-      }
+      const data = snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id } as Product));
+      setProducts(data);
     } catch (error: any) {
       if (error?.message?.includes('Quota') || error?.message?.includes('quota')) {
         setErrorMsg("لقد استنفدت الحد اليومي المجاني لقاعدة البيانات (Firebase Quota). يرجى المحاولة غداً.");
@@ -295,14 +254,19 @@ export default function Products() {
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">التصنيف</label>
-                    <input
-                      type="text"
+                    <label className="block text-sm font-medium text-slate-700 mb-1">التصنيف (Product Category)</label>
+                    <select
+                      required
                       value={formData.category}
                       onChange={e => setFormData({...formData, category: e.target.value})}
                       className="w-full px-4 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
-                      placeholder="مثال: العناية بالجسم"
-                    />
+                    >
+                      <option value="">اختر التصنيف...</option>
+                      <option value="scrub">Scrub</option>
+                      <option value="shaveOil">Shave Oil</option>
+                      <option value="butter">Whipped Butter</option>
+                      <option value="gelWash">Gel Wash</option>
+                    </select>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">وصف المنتج (يستخدم للذكاء الاصطناعي)</label>
@@ -461,7 +425,10 @@ export default function Products() {
                     <h3 className="font-bold text-lg text-slate-900 group-hover:text-emerald-700 transition-colors flex-1 min-w-0 break-words">{product.name}</h3>
                     {product.category && (
                       <span className="px-2.5 py-1 bg-slate-100 text-slate-600 text-xs font-medium rounded-md shrink-0">
-                        {product.category}
+                        {product.category === 'scrub' ? 'Scrub' :
+                         product.category === 'shaveOil' ? 'Shave Oil' :
+                         product.category === 'butter' ? 'Whipped Butter' :
+                         product.category === 'gelWash' ? 'Gel Wash' : product.category}
                       </span>
                     )}
                   </div>

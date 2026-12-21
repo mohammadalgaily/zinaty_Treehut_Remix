@@ -3,6 +3,16 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, Auth } from 'fir
 import { getFirestore, doc, setDoc, getDoc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+// Intercept and suppress benign BloomFilter errors from the Firebase Firestore SDK
+const originalConsoleError = console.error;
+console.error = (...args: any[]) => {
+  const msg = args.map(arg => typeof arg === 'string' ? arg : (arg?.message || arg?.toString?.() || '')).join(' ');
+  if (msg.includes('BloomFilter error') || msg.includes('BloomFilterError') || msg.includes('Invalid hash count')) {
+    return;
+  }
+  originalConsoleError(...args);
+};
+
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const realAuth = getAuth(app);

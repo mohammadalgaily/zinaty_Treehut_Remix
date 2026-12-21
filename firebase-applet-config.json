@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "production-db",
   "storageBucket": "gen-lang-client-0284417210.firebasestorage.app",
   "messagingSenderId": "231892899012",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "231892899012-0g3tppurq70ddnraeh3bmu8408km50r6.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

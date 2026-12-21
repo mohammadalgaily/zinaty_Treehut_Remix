@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { auth, db } from "./firebase";
 import { doc, getDoc, collection, getDocs, query } from "firebase/firestore";
-import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from "./constants";
+import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, normalizeVideoModel } from "./constants";
 
 export async function getUserApiKey(): Promise<string | null> {
   if (!auth.currentUser) return null;
@@ -33,7 +33,12 @@ async function getGlobalAiSettings() {
   try {
     const settingsDoc = await getDoc(doc(db, 'settings', 'ai_models'));
     if (settingsDoc.exists()) {
-      return settingsDoc.data();
+      const data = settingsDoc.data();
+      return {
+        ...data,
+        defaultImageModel: data.defaultImageModel || DEFAULT_IMAGE_MODEL,
+        defaultVideoModel: normalizeVideoModel(data.defaultVideoModel)
+      };
     }
   } catch (err) {
     console.error("Error fetching global AI settings:", err);
@@ -42,6 +47,22 @@ async function getGlobalAiSettings() {
     defaultImageModel: DEFAULT_IMAGE_MODEL, 
     defaultVideoModel: DEFAULT_VIDEO_MODEL 
   };
+}
+
+async function safeParseJson(response: Response): Promise<any> {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch (_err) {
+    const isHtml = text.trim().toLowerCase().startsWith('<!doctype') || text.trim().startsWith('<');
+    if (isHtml) {
+      return {
+        error: `CapacityError: Server/Proxy HTTP ${response.status} (${response.statusText || 'Gateway Timeout'})`
+      };
+    }
+    return { error: text.slice(0, 300) };
+  }
 }
 
 export async function generatePostContent(productName: string, productDescription: string, platforms: string[], brandGuidelines: string, productCategory?: string, recentDimensions?: string, maxRetries = 3, additionalInstructions?: string) {
@@ -61,15 +82,19 @@ export async function generatePostContent(productName: string, productDescriptio
         body: JSON.stringify({ productName, productDescription, platforms, brandGuidelines, productCategory, recentDimensions, additionalInstructions })
       });
       
+      const data = await safeParseJson(response);
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to generate post content');
+        throw new Error(data.error || 'Failed to generate post content');
       }
       
-      return await response.json();
+      return data;
     } catch (error: any) {
-      console.error(`Error generating post content (attempt ${attempt + 1}/${maxRetries}):`, error);
+      console.warn(`Error generating post content (attempt ${attempt + 1}/${maxRetries}):`, error);
       
+      const isDepletedCredits = error.message?.includes('402') || error.message?.includes('credits are depleted');
+      if (isDepletedCredits) {
+        throw new Error("نفدت أرصدة الدفع المسبق (402) لمفتاح Gemini API. يرجى تحديث المفتاح في صفحة الإعدادات أو شحن الرصيد في Google AI Studio.");
+      }
       const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
       if (isQuotaError) {
         throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك. يرجى التحقق من الفوترة في Google AI Studio أو استخدام مفتاح آخر.");
@@ -77,6 +102,9 @@ export async function generatePostContent(productName: string, productDescriptio
       
       const isCapacityError = error.message?.includes('429') || 
                               error.message?.includes('503') || 
+                              error.message?.includes('502') ||
+                              error.message?.includes('504') ||
+                              error.message?.includes('CapacityError') ||
                               error.message?.includes('high demand');
                               
       if (isCapacityError && attempt < maxRetries - 1) {
@@ -103,7 +131,9 @@ export async function generateSeedancePrompts(
   additionalInstructions?: string,
   productCategory?: string,
   excludeTemplates?: string[],
-  videoModel?: string
+  videoModel?: string,
+  preferredTemplateId?: string,
+  allowedTemplateIds?: string[]
 ) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
@@ -113,9 +143,10 @@ export async function generateSeedancePrompts(
   try {
     const q = query(collection(db, 'seedanceTemplates'));
     const snapshot = await getDocs(q);
-    customTemplates = snapshot.docs.map(doc => doc.data());
+    customTemplates = snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id }))
+      .filter((t: any) => t.status !== 'draft' && t.active !== false);
   } catch (err) {
-    console.error("Error fetching templates, will fallback to server defaults:", err);
+    console.warn("Error fetching templates, will fallback to server defaults:", err);
   }
   
   while (attempt < maxRetries) {
@@ -135,19 +166,25 @@ export async function generateSeedancePrompts(
           additionalInstructions,
           productCategory,
           excludeTemplates,
-          videoModel
+          videoModel: videoModel ? normalizeVideoModel(videoModel) : undefined,
+          preferredTemplateId,
+          allowedTemplateIds
         })
       });
       
+      const data = await safeParseJson(response);
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to generate Seedance prompts');
+        throw new Error(data.error || 'Failed to generate Seedance prompts');
       }
       
-      return await response.json();
+      return data;
     } catch (error: any) {
-      console.error(`Error generating Seedance prompts (attempt ${attempt + 1}/${maxRetries}):`, error);
+      console.warn(`Error generating Seedance prompts (attempt ${attempt + 1}/${maxRetries}):`, error);
       
+      const isDepletedCredits = error.message?.includes('402') || error.message?.includes('credits are depleted');
+      if (isDepletedCredits) {
+        throw new Error("نفدت أرصدة الدفع المسبق (402) لمفتاح Gemini API. يرجى تحديث المفتاح في صفحة الإعدادات أو شحن الرصيد في Google AI Studio.");
+      }
       const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
       if (isQuotaError) {
         throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك. يرجى التحقق من الفوترة في Google AI Studio أو استخدام مفتاح آخر.");
@@ -155,6 +192,9 @@ export async function generateSeedancePrompts(
       
       const isCapacityError = error.message?.includes('429') || 
                               error.message?.includes('503') || 
+                              error.message?.includes('502') ||
+                              error.message?.includes('504') ||
+                              error.message?.includes('CapacityError') ||
                               error.message?.includes('high demand');
                               
       if (isCapacityError && attempt < maxRetries - 1) {
@@ -171,8 +211,8 @@ export async function generateSeedancePrompts(
 }
 
 async function compressImageBase64(base64Str: string, maxDimension: number = 800, quality: number = 0.8): Promise<string> {
-   return new Promise((resolve, reject) => {
-      if (typeof window === 'undefined') return resolve(base64Str);
+   return new Promise((resolve) => {
+      if (typeof window === 'undefined' || !base64Str.startsWith('data:image/')) return resolve(base64Str);
       const img = new Image();
       img.onload = () => {
          let w = img.width;
@@ -189,7 +229,7 @@ async function compressImageBase64(base64Str: string, maxDimension: number = 800
          ctx?.drawImage(img, 0, 0, w, h);
          resolve(canvas.toDataURL('image/jpeg', quality));
       };
-      img.onerror = reject;
+      img.onerror = () => resolve(base64Str);
       img.src = base64Str;
    });
 }
@@ -213,25 +253,31 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
         body: JSON.stringify({ prompt, aspectRatio, referenceImageBase64, model: modelToUse })
       });
       
+      const data = await safeParseJson(response);
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to generate image');
+        throw new Error(data.error || 'Failed to generate image');
       }
       
-      const data = await response.json();
       if (data.url && data.url.startsWith('data:image/')) {
         return await compressImageBase64(data.url);
       }
       return data.url;
     } catch (error: any) {
-      console.error(`Error generating image (attempt ${attempt + 1}/${maxRetries}):`, error);
+      console.warn(`Error generating image (attempt ${attempt + 1}/${maxRetries}):`, error);
       
+      const isDepletedCredits = error.message?.includes('402') || error.message?.includes('credits are depleted');
+      if (isDepletedCredits) {
+        throw new Error("نفدت أرصدة الدفع المسبق (402) لمفتاح Gemini API لتوليد الصور. يرجى تحديث المفتاح في الإعدادات أو شحن الرصيد.");
+      }
       const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
       if (isQuotaError) {
         throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك لتوليد الصور. يرجى التحقق من الفوترة أو استخدام مفتاح آخر.");
       }
       const isCapacityError = error.message?.includes('429') || 
                               error.message?.includes('503') || 
+                              error.message?.includes('502') ||
+                              error.message?.includes('504') ||
+                              error.message?.includes('CapacityError') ||
                               error.message?.includes('high demand') ||
                               error.message?.includes('code":14');
                               
@@ -252,13 +298,17 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
   throw new Error("فشل توليد الصورة بعد عدة محاولات.");
 }
 
-export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel?: string) {
+export async function generateVideo(imageBytesBase64: string, prompt?: string, aspectRatio: "16:9" | "9:16" = "9:16", maxRetries = 3, videoModel?: string, postId?: string) {
   let attempt = 0;
   const userApiKey = await getUserApiKey();
   const userFalApiKey = await getUserFalApiKey();
   const globalSettings = await getGlobalAiSettings();
-  const modelToUse = videoModel || globalSettings.defaultVideoModel;
+  const modelToUse = normalizeVideoModel(videoModel || globalSettings.defaultVideoModel);
   
+  const compactImage = imageBytesBase64?.startsWith('data:image/')
+    ? await compressImageBase64(imageBytesBase64, 800, 0.85)
+    : imageBytesBase64;
+
   while (attempt < maxRetries) {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -269,31 +319,36 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
         headers['x-user-fal-key'] = userFalApiKey;
       }
 
-      const endpoint = modelToUse === 'seedance-2.0' ? '/api/generate-video-fal' : '/api/generate-video';
+      const isSeedance = modelToUse === 'seedance-2.5' || modelToUse === 'seedance-2.0';
+      const endpoint = isSeedance ? '/api/generate-video-fal' : '/api/generate-video';
+      console.log(`[generateVideo] Routing video generation -> model=${modelToUse}, endpoint=${endpoint}, postId=${postId || 'none'}`);
 
       const response = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ imageBytesBase64, prompt, aspectRatio, model: modelToUse })
+        body: JSON.stringify({ imageBytesBase64: compactImage, prompt, aspectRatio, model: modelToUse, postId })
       });
       
+      const data = await safeParseJson(response);
       if (!response.ok) {
-        const errorData = await response.json();
-        const errorStr = errorData.error || 'Failed to generate video';
-        if (errorStr.includes('"code":14') || errorStr.includes('high demand') || errorStr.includes('429')) {
+        const errorStr = data.error || 'Failed to generate video';
+        if (
+          errorStr.includes('"code":14') ||
+          errorStr.includes('high demand') ||
+          errorStr.includes('429') ||
+          errorStr.includes('CapacityError')
+        ) {
           throw new Error(`CapacityError: ${errorStr}`);
         }
         throw new Error(`Video generation failed: ${errorStr}`);
       }
       
-      const data = await response.json();
-      
-      // If seedance (Fal) was used, it returns the final url directly
-      if (modelToUse === 'seedance-2.0') {
+      // If the backend returned a direct url immediately
+      if (data.url && !data.operationName) {
         return data.url;
       }
 
-      // Otherwise, we got an operationName and we poll the status endpoint
+      // Otherwise, we received an operationName and we poll the status endpoint
       const operationName = data.operationName;
       if (!operationName) {
         throw new Error("Failed to receive operationName for video generation.");
@@ -302,6 +357,7 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       console.log("Successfully started video generation. Polling operation:", operationName);
       let done = false;
       let finalUrl = "";
+      let pollTransientErrors = 0;
 
       while (!done) {
         await new Promise(resolve => setTimeout(resolve, 5000));
@@ -312,14 +368,21 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
           body: JSON.stringify({ operationName })
         });
 
+        const statusData = await safeParseJson(statusResponse);
+
         if (!statusResponse.ok) {
-          const statusError = await statusResponse.json();
-          throw new Error(`فشل التحقق من حالة الفيدو: ${statusError.error || 'Unknown error'}`);
+          pollTransientErrors++;
+          if (pollTransientErrors <= 5 && (statusResponse.status >= 500 || statusData.error?.includes('CapacityError'))) {
+            console.warn(`Transient status poll error (${statusResponse.status}), continuing to poll...`);
+            continue;
+          }
+          throw new Error(`فشل التحقق من حالة الفيديو: ${statusData.error || 'Unknown error'}`);
         }
 
-        const statusData = await statusResponse.json();
+        pollTransientErrors = 0;
+
         if (statusData.error) {
-          throw new Error(`فشل توليد الفيديو: ${statusData.error}`);
+          throw new Error(statusData.error);
         }
 
         if (statusData.done) {
@@ -330,16 +393,20 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
 
       return finalUrl;
     } catch (error: any) {
-      console.error(`Error generating video (attempt ${attempt + 1}/${maxRetries}):`, error);
-      
+      const isDepletedCredits = error.message?.includes('402') || error.message?.includes('credits are depleted');
+      if (isDepletedCredits) {
+        throw new Error("نفدت أرصدة الدفع المسبق (402) لمفتاح Gemini API لتوليد الفيديو. يرجى تحديث المفتاح في الإعدادات أو شحن الرصيد.");
+      }
       const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
       if (isQuotaError) {
-        throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك لتوليد الفيديوهات. نموذج Veo 3.1 يتطلب حصة إضافية. يرجى التحقق من الفوترة أو استخدام مفتاح آخر.");
+        throw new Error("لقد استنفدت رصيد/حصة (Quota) مفتاح API الخاص بك لتوليد الفيديوهات. يرجى التحقق من الفوترة أو استخدام مفتاح آخر.");
       }
       const isCapacityError = error.message?.includes('CapacityError') || 
                               error.message?.includes('code":14') || 
                               error.message?.includes('high demand') ||
                               error.message?.includes('429') ||
+                              error.message?.includes('502') ||
+                              error.message?.includes('504') ||
                               error.message?.includes('503');
                               
       if (isCapacityError && attempt < maxRetries - 1) {
@@ -377,14 +444,14 @@ export async function generateSchedule(posts: any[], platforms: string[], startD
         body: JSON.stringify({ posts, platforms, startDate, endDate })
       });
       
+      const data = await safeParseJson(response);
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to generate schedule');
+        throw new Error(data.error || 'Failed to generate schedule');
       }
       
-      return await response.json();
+      return data;
     } catch (error: any) {
-      console.error(`Error generating schedule (attempt ${attempt + 1}/${maxRetries}):`, error);
+      console.warn(`Error generating schedule (attempt ${attempt + 1}/${maxRetries}):`, error);
       
       const isQuotaError = error.message?.includes('RESOURCE_EXHAUSTED') || error.message?.includes('quota');
       if (isQuotaError) {
@@ -393,6 +460,9 @@ export async function generateSchedule(posts: any[], platforms: string[], startD
       
       const isCapacityError = error.message?.includes('429') || 
                               error.message?.includes('503') || 
+                              error.message?.includes('502') ||
+                              error.message?.includes('504') ||
+                              error.message?.includes('CapacityError') ||
                               error.message?.includes('high demand');
                               
       if (isCapacityError && attempt < maxRetries - 1) {

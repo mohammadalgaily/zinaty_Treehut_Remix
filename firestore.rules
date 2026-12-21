@@ -102,18 +102,18 @@ service cloud.firestore {
              data.campaignId is string && data.campaignId.size() > 0 && data.campaignId.size() < 100 &&
              data.productId is string && data.productId.size() > 0 && data.productId.size() < 100 &&
              data.platform is string && data.platform.size() > 0 && data.platform.size() < 100 &&
-             (!('type' in data) || (data.type is string && data.type in ['image', 'video'])) &&
-             (!('idea' in data) || (data.idea is string && data.idea.size() < 20000)) &&
-             (!('scenario' in data) || (data.scenario is string && data.scenario.size() < 20000)) &&
-             (!('script' in data) || (data.script is string && data.script.size() < 20000)) &&
-             (!('imagePrompt' in data) || (data.imagePrompt is string && data.imagePrompt.size() < 20000)) &&
-             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() < 5000000)) &&
-             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() < 5000000)) &&
-             (!('videoStatus' in data) || (data.videoStatus is string || data.videoStatus == null)) &&
-             (!('videoModel' in data) || (data.videoModel is string)) &&
-             (!('videoPrompt' in data) || (data.videoPrompt is string)) &&
-             (!('scheduledDate' in data) || (data.scheduledDate is string)) &&
-             data.status in ['draft', 'generating', 'approved', 'published', 'scheduled', 'failed'] &&
+             (!('type' in data) || data.type == null || (data.type is string && data.type in ['image', 'video', 'both'])) &&
+             (!('idea' in data) || data.idea == null || (data.idea is string && data.idea.size() < 20000)) &&
+             (!('scenario' in data) || data.scenario == null || (data.scenario is string && data.scenario.size() < 20000)) &&
+             (!('script' in data) || data.script == null || (data.script is string && data.script.size() < 20000)) &&
+             (!('imagePrompt' in data) || data.imagePrompt == null || (data.imagePrompt is string && data.imagePrompt.size() < 20000)) &&
+             (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() < 5000000)) &&
+             (!('videoUrl' in data) || data.videoUrl == null || (data.videoUrl is string && data.videoUrl.size() < 5000000)) &&
+             (!('videoStatus' in data) || data.videoStatus == null || data.videoStatus is string) &&
+             (!('videoModel' in data) || data.videoModel == null || data.videoModel is string) &&
+             (!('videoPrompt' in data) || data.videoPrompt == null || data.videoPrompt is string) &&
+             (!('scheduledDate' in data) || data.scheduledDate == null || data.scheduledDate is string) &&
+             data.status in ['draft', 'generating', 'approved', 'published', 'scheduled', 'completed', 'failed'] &&
              data.createdAt is string &&
              data.authorId is string && data.authorId.size() > 0 && data.authorId.size() < 100;
     }
@@ -142,8 +142,8 @@ service cloud.firestore {
              data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
              data.category is string && data.category.size() > 0 && data.category.size() < 100 &&
              data.instruction is string && data.instruction.size() < 50000 &&
-             (!('id' in data) || (data.id is string && data.id.size() < 100)) &&
-             (!('group' in data) || (data.group is string && data.group.size() < 100));
+             (!('id' in data) || data.id == null || (data.id is string && data.id.size() < 100)) &&
+             (!('group' in data) || data.group == null || (data.group is string && data.group.size() < 100));
     }
 
     // ===============================================================
@@ -151,7 +151,7 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
+      allow read: if isAuthenticated();
       allow create: if isAuthenticated() && isOwner(userId) && 
                     (isAdmin() || !('role' in request.resource.data) || request.resource.data.role != 'admin');
       allow update: if isAuthenticated() && isOwner(userId) && 
@@ -163,37 +163,35 @@ service cloud.firestore {
     }
 
     match /brandSettings/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isAuthenticated() && isValidBrandSettings(request.resource.data) && isOwner(userId) && (request.auth == null || request.resource.data.userId == request.auth.uid);
-      allow update: if isAuthenticated() && isValidBrandSettings(request.resource.data) && isOwner(userId) && request.resource.data.userId == resource.data.userId;
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidBrandSettings(request.resource.data);
+      allow update: if isAuthenticated() && isValidBrandSettings(request.resource.data);
       allow delete: if isOwner(userId) || isAdmin();
     }
 
     match /products/{productId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidProduct(request.resource.data) && authorIdUnchanged();
-      allow update: if isAuthenticated() && isValidProduct(request.resource.data) && 
-                    (isDocOwner() || isAdmin()) && authorIdNotModified() &&
-                    request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if isDocOwner() || isAdmin();
+      allow create: if isAuthenticated() && isValidProduct(request.resource.data);
+      allow update: if isAuthenticated() && isValidProduct(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /campaigns/{campaignId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidCampaign(request.resource.data) && authorIdUnchanged();
-      allow update: if isAuthenticated() && isValidCampaign(request.resource.data) && 
-                    (isDocOwner() || isAdmin()) && authorIdNotModified() &&
-                    request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if isDocOwner() || isAdmin();
+      allow create: if isAuthenticated() && isValidCampaign(request.resource.data);
+      allow update: if isAuthenticated() && isValidCampaign(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /posts/{postId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidPost(request.resource.data) && authorIdUnchanged();
-      allow update: if isAuthenticated() && isValidPost(request.resource.data) && 
-                    (isDocOwner() || isAdmin()) && authorIdNotModified() &&
-                    request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if isDocOwner() || isAdmin();
+      allow create: if isAuthenticated() && isValidPost(request.resource.data);
+      allow update: if isAuthenticated() && isValidPost(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    match /video_operations/{opId} {
+      allow read, write: if isAuthenticated();
     }
 
     match /seedanceTemplates/{templateId} {
@@ -216,6 +214,13 @@ service cloud.firestore {
 
     match /settings/{settingId} {
       allow read, write: if isAuthenticated();
+    }
+
+    match /firestore_media_storage/{mediaId} {
+      allow read, write: if isAuthenticated();
+      match /chunks/{chunkId} {
+        allow read, write: if isAuthenticated();
+      }
     }
 
     match /test/{docId} {

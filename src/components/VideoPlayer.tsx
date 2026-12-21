@@ -12,15 +12,19 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [expired, setExpired] = useState(false);
 
   useEffect(() => {
     let objectUrl: string | null = null;
+    let isMounted = true;
 
     const fetchVideo = async () => {
       let currentSrc = src;
       if (!currentSrc) {
-        setLoading(false);
-        setError(true);
+        if (isMounted) {
+          setLoading(false);
+          setError(true);
+        }
         return;
       }
 
@@ -30,10 +34,17 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
         currentSrc = currentSrc.substring(apiIndex);
       }
 
-      // If it's already a blob or data URL, or a local/relative path, use it directly
-      if (currentSrc.startsWith('blob:') || currentSrc.startsWith('data:') || currentSrc.startsWith('/') || !currentSrc.startsWith('http')) {
-        setVideoUrl(currentSrc);
-        setLoading(false);
+      // If it's already a blob or data URL, or a local/relative path, use it directly (excluding /api/ endpoints which need headers)
+      if (
+        currentSrc.startsWith('blob:') || 
+        currentSrc.startsWith('data:') || 
+        (currentSrc.startsWith('/') && !currentSrc.startsWith('/api/')) || 
+        (!currentSrc.startsWith('http') && !currentSrc.startsWith('/api/'))
+      ) {
+        if (isMounted) {
+          setVideoUrl(currentSrc);
+          setLoading(false);
+        }
         return;
       }
 
@@ -47,32 +58,54 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
           headers['x-user-api-key'] = userApiKey;
         }
 
-        const response = await fetch('/api/proxy-video', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ url: currentSrc })
-        });
+        let response;
+        if (currentSrc.startsWith('/api/')) {
+          response = await fetch(currentSrc, {
+            method: 'GET',
+            headers,
+          });
+        } else {
+          response = await fetch('/api/proxy-video', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ url: currentSrc })
+          });
+        }
 
         if (!response.ok) {
-          const text = await response.text();
-          console.error('Video fetch failed:', response.status, text);
-          throw new Error(`Failed to fetch video: ${response.status} ${response.statusText}`);
+          if (response.status === 404) {
+            if (isMounted) {
+              setExpired(true);
+              setError(true);
+            }
+            return;
+          }
+          if (isMounted) {
+            setError(true);
+          }
+          return;
         }
 
         const blob = await response.blob();
         objectUrl = URL.createObjectURL(blob);
-        setVideoUrl(objectUrl);
-      } catch (err) {
-        console.error('Error fetching video:', err);
-        setError(true);
+        if (isMounted) {
+          setVideoUrl(objectUrl);
+        }
+      } catch (_err) {
+        if (isMounted) {
+          setError(true);
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
 
     fetchVideo();
 
     return () => {
+      isMounted = false;
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }
@@ -87,17 +120,16 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
     );
   }
 
-  const isGoogleFile = src?.includes('generativelanguage.googleapis.com');
+  const isLegacyOrExpired = expired || src?.includes('generativelanguage.googleapis.com') || src?.includes('/api/video-data/v1_');
 
   if (error || !videoUrl) {
     return (
       <div className={`flex flex-col items-center justify-center p-4 bg-slate-900 text-slate-300 text-center ${className}`}>
         <VideoIcon size={32} className="text-slate-500 mb-2" />
-        {isGoogleFile ? (
+        {isLegacyOrExpired ? (
           <div className="text-xs px-2 space-y-1">
-            <p className="font-medium text-amber-500">انتهت صلاحية الفيديو المؤقت</p>
-            <p className="text-[10px] text-slate-400">تحذف ملفات جوجل تلقائياً بعد 48 ساعة</p>
-            <p className="text-[10px] text-slate-500 mt-1">Temporary video expired (deleted after 48h)</p>
+            <p className="font-medium text-amber-500">انتهت صلاحية الفيديو المؤقت القديم</p>
+            <p className="text-[10px] text-slate-400">يمكنك الضغط على زر إعادة التوليد لحفظ الفيديو بشكل دائم</p>
           </div>
         ) : (
           <span className="text-xs text-slate-500">فشل في تشغيل الفيديو</span>
@@ -115,8 +147,7 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
       playsInline
       autoPlay={!controls}
       controls={controls}
-      onError={(e) => {
-        console.error('Video player playback error on src:', videoUrl);
+      onError={() => {
         setError(true);
       }}
       onMouseEnter={!controls ? (e) => e.currentTarget.play() : undefined}

@@ -1,7 +1,15 @@
 import { GoogleGenAI } from '@google/genai';
-import { generatePostContent, generateImage, generateVideo, generateSchedule } from '../lib/gemini';
+import { generatePostContent, generateImage, generateVideo, generateSchedule, generateSeedancePrompts } from '../lib/gemini';
 import { db, auth } from '../lib/firebase';
 import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
+import { recordTemplateUsage } from '../lib/templateUtils';
+
+export interface TemplateProductPair {
+  templateId: string;
+  templateName: string;
+  templateCode?: string;
+  product: any;
+}
 
 export interface OrchestrationContext {
   campaignId: string;
@@ -11,12 +19,16 @@ export interface OrchestrationContext {
   aspectRatio: "1:1" | "2:3" | "3:2" | "3:4" | "4:3" | "9:16" | "16:9" | "21:9";
   brandGuidelines: string;
   reviewPrompts: boolean;
+  autoGenerateVideo?: boolean;
   engine?: 'standard' | 'seedance';
   imageModel?: string;
   videoModel?: string;
   additionalInstructions?: string;
   startDate?: string;
   endDate?: string;
+  templateSelectionMode?: 'auto' | 'pool' | 'per-post' | 'template-first';
+  allowedTemplateIds?: string[];
+  templateProductPairs?: TemplateProductPair[];
   onProgress: (progress: { current: number; total: number; status: string }) => void;
   onPromptsGenerated?: (prompts: any[]) => void;
 }
@@ -77,21 +89,70 @@ export const contentAgent = async (context: OrchestrationContext) => {
   return prompts;
 };
 
-// Seedance 2.0 Director (Alternative path to Content Agent)
-import { generateSeedancePrompts } from '../lib/gemini';
-
+// Seedance / Omni Director
 export const seedanceDirector = async (context: OrchestrationContext) => {
-  const { products, platforms, numPosts, onProgress } = context;
+  const { products, platforms, numPosts, onProgress, templateProductPairs, allowedTemplateIds } = context;
   const prompts = [];
   let current = 0;
-  const total = products.length * numPosts;
   let lastError = null;
+  const modelLabel = (context.videoModel === 'seedance-2.5' || context.videoModel === 'seedance-2.0')
+    ? 'Seedance 2.5'
+    : 'Gemini Omni Flash 1.2';
 
+  // Path A: Explicit Template-Product Pairs (Template-First Mode or Per-Post Assignment)
+  if (templateProductPairs && templateProductPairs.length > 0) {
+    const total = templateProductPairs.length;
+    for (const pair of templateProductPairs) {
+      current++;
+      const product = pair.product;
+      onProgress({ current, total, status: `تطبيق القالب "${pair.templateName}" على المنتج ${product.name}...` });
+
+      try {
+        const content = await generateSeedancePrompts(
+          product.name,
+          product.description,
+          3,
+          context.additionalInstructions,
+          product.category,
+          [],
+          context.videoModel,
+          pair.templateId,
+          allowedTemplateIds
+        );
+
+        prompts.push({
+          id: `temp-${Date.now()}-${Math.random()}`,
+          productId: product.id,
+          productName: product.name,
+          productCategory: product.category,
+          productDescription: product.description,
+          platform: platforms.join(', '),
+          productImage: product.imageUrls?.[0] || product.imageUrl || product.images?.[0]?.local_path || product.images?.[0]?.remote_url || undefined,
+          selectedTemplateId: content.selectedTemplateId || pair.templateId,
+          selectedTemplateName: content.selectedTemplateName || pair.templateName,
+          templateCode: content.templateCode || pair.templateCode || '',
+          videoModel: context.videoModel || 'gemini-omni-1.2-flash',
+          ...content
+        });
+      } catch (error: any) {
+        console.error("Seedance Director Pair Error:", error);
+        lastError = error;
+      }
+    }
+
+    if (prompts.length === 0 && lastError) {
+      throw lastError;
+    }
+    return prompts;
+  }
+
+  // Path B: Product-First Mode (Auto AI Pick or Selected Pool)
+  const total = products.length * numPosts;
   for (const product of products) {
     const usedTemplates: string[] = [];
     for (let i = 0; i < numPosts; i++) {
       current++;
-      onProgress({ current, total, status: `إنشاء عبر Seedance 2.0 للمنتج ${product.name}...` });
+      onProgress({ current, total, status: `إنشاء عبر ${modelLabel} للمنتج ${product.name}...` });
       
       try {
         const content = await generateSeedancePrompts(
@@ -101,23 +162,26 @@ export const seedanceDirector = async (context: OrchestrationContext) => {
           context.additionalInstructions,
           product.category,
           usedTemplates,
-          context.videoModel
+          context.videoModel,
+          undefined,
+          allowedTemplateIds
         );
         
         // Track the selected template name to exclude/rotate it in subsequent posts
-        if (content && content.dimension && content.dimension.startsWith('Seedance Template: ')) {
-          const tplName = content.dimension.substring('Seedance Template: '.length);
-          if (tplName && !usedTemplates.includes(tplName)) {
-            usedTemplates.push(tplName);
-          }
+        const tplName = content?.selectedTemplateName || (content?.dimension && content.dimension.includes('Template: ') ? content.dimension.split('Template: ')[1] : null);
+        if (tplName && !usedTemplates.includes(tplName)) {
+          usedTemplates.push(tplName);
         }
         
         prompts.push({
           id: `temp-${Date.now()}-${Math.random()}`,
           productId: product.id,
           productName: product.name,
+          productCategory: product.category,
+          productDescription: product.description,
           platform: platforms.join(', '),
-          productImage: product.imageUrls?.[0] || product.imageUrl || undefined,
+          productImage: product.imageUrls?.[0] || product.imageUrl || product.images?.[0]?.local_path || product.images?.[0]?.remote_url || undefined,
+          videoModel: context.videoModel || 'gemini-omni-1.2-flash',
           ...content
         });
       } catch (error: any) {
@@ -143,24 +207,36 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
 
   for (const prompt of prompts) {
     current++;
-    onProgress({ current, total, status: `جاري توليد الوسائط للمنشور ${current} من ${total}...` });
+    onProgress({ current, total, status: `جاري توليد الصورة الافتتاحية للمنشور ${current} من ${total}...` });
     
     const postType = prompt.videoPrompt ? 'video' : 'image';
     let mediaUrl = '';
     let status = 'draft';
+    let imageGeneratedAt = '';
     
     try {
       // Always generate image first (it serves as the final image or the starting frame for video)
       mediaUrl = await generateImage(prompt.imagePrompt, aspectRatio, prompt.productImage, 3, context.imageModel);
+      imageGeneratedAt = new Date().toISOString();
     } catch (error) {
       console.error("Media Agent Error:", error);
       status = 'failed';
     }
 
+    const nowIso = new Date().toISOString();
+    const resolvedTemplateId = prompt.selectedTemplateId || prompt.templateId || '';
+    const resolvedTemplateName = prompt.selectedTemplateName || prompt.templateName || '';
+    const resolvedTemplateCode = prompt.templateCode || '';
+    const effectiveVideoModel =
+      prompt.videoModel ||
+      context.videoModel ||
+      (resolvedTemplateCode.toUpperCase().startsWith('SD25') ? 'seedance-2.5' : 'gemini-omni-1.2-flash');
+
     try {
       const postRef = await addDoc(collection(db, 'posts'), {
         campaignId,
         productId: prompt.productId,
+        productName: prompt.productName || '',
         platform: prompt.platform,
         type: postType,
         idea: prompt.idea,
@@ -169,16 +245,69 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
         imagePrompt: prompt.imagePrompt,
         videoPrompt: prompt.videoPrompt || '',
         imageModel: context.imageModel || '',
-        videoModel: context.videoModel || 'gemini-omni-flash-preview',
+        videoModel: effectiveVideoModel,
+        templateId: resolvedTemplateId,
+        templateName: resolvedTemplateName,
+        templateCode: resolvedTemplateCode,
         imageUrl: mediaUrl,
+        imageGeneratedAt: imageGeneratedAt || nowIso,
         videoUrl: '',
-        videoStatus: postType === 'video' ? 'pending' : null,
+        videoStatus: postType === 'video' ? (context.autoGenerateVideo && mediaUrl ? 'generating' : 'pending') : null,
         status: status,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
         authorId: auth.currentUser?.uid
       });
 
-      createdPosts.push({ ...prompt, id: postRef.id, type: postType, status });
+      if (resolvedTemplateId) {
+        recordTemplateUsage(resolvedTemplateId).catch(() => {});
+      }
+
+      let finalVideoUrl = '';
+      let finalVideoStatus = postType === 'video' ? 'pending' : null;
+      let videoGeneratedAt = '';
+
+      if (context.autoGenerateVideo && postType === 'video' && mediaUrl && status !== 'failed') {
+        onProgress({ current, total, status: `جاري توليد الفيديو للمنشور ${current} من ${total}...` });
+        try {
+          const videoAspectRatio = aspectRatio === '16:9' ? '16:9' : '9:16';
+          finalVideoUrl = await generateVideo(
+            mediaUrl,
+            prompt.videoPrompt,
+            videoAspectRatio,
+            3,
+            effectiveVideoModel,
+            postRef.id
+          );
+          videoGeneratedAt = new Date().toISOString();
+          finalVideoStatus = 'completed';
+          await updateDoc(doc(db, 'posts', postRef.id), {
+            videoUrl: finalVideoUrl,
+            videoStatus: 'completed',
+            videoGeneratedAt
+          });
+        } catch (vidErr) {
+          console.error("Auto Video Generation Error in mediaAgent:", vidErr);
+          finalVideoStatus = 'failed';
+          try {
+            await updateDoc(doc(db, 'posts', postRef.id), { videoStatus: 'failed' });
+          } catch (e) {}
+        }
+      }
+
+      createdPosts.push({
+        ...prompt,
+        id: postRef.id,
+        templateId: resolvedTemplateId,
+        templateName: resolvedTemplateName,
+        templateCode: resolvedTemplateCode,
+        type: postType,
+        status,
+        imageUrl: mediaUrl,
+        imageGeneratedAt: imageGeneratedAt || nowIso,
+        videoUrl: finalVideoUrl,
+        videoStatus: finalVideoStatus,
+        videoGeneratedAt
+      });
     } catch (dbError: any) {
       console.error("Error saving post to DB:", dbError);
       if (dbError.message?.includes('quota') || dbError.code === 'resource-exhausted' || dbError.message?.includes('resource-exhausted')) {

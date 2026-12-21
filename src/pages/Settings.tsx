@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { IMAGE_MODELS, VIDEO_MODELS, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from '../lib/constants';
+import { IMAGE_MODELS, VIDEO_MODELS, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, normalizeVideoModel } from '../lib/constants';
 import { 
   TrendingUp, 
   MessageCircle, 
@@ -49,7 +49,7 @@ export default function Settings() {
         if (settingsDoc.exists()) {
           const settings = settingsDoc.data();
           if (settings.defaultImageModel) setDefaultImageModel(settings.defaultImageModel);
-          if (settings.defaultVideoModel) setDefaultVideoModel(settings.defaultVideoModel);
+          if (settings.defaultVideoModel) setDefaultVideoModel(normalizeVideoModel(settings.defaultVideoModel));
         }
       } catch (error) {
         console.error("Error fetching settings:", error);
