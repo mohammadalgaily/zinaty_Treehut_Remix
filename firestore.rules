@@ -7,15 +7,15 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
     function isAuthenticated() {
-      return true;
+      return request.auth != null;
     }
 
     function isOwner(userId) {
-      return request.auth == null || request.auth.uid == userId;
+      return isAuthenticated() && request.auth.uid == userId;
     }
 
     function isDocOwner() {
-      return request.auth == null || request.auth.uid == resource.data.authorId;
+      return isAuthenticated() && request.auth.uid == resource.data.authorId;
     }
 
     function uidUnchanged() {
@@ -150,15 +150,13 @@ service cloud.firestore {
     // Rules
     // ===============================================================
 
+    // Personal settings may contain legacy credentials. No collection scans.
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isOwner(userId) && 
-                    (isAdmin() || !('role' in request.resource.data) || request.resource.data.role != 'admin');
-      allow update: if isAuthenticated() && isOwner(userId) && 
-                    (isAdmin() || 
-                     (!('role' in resource.data) && (!('role' in request.resource.data) || request.resource.data.role != 'admin')) ||
-                     (request.resource.data.role == resource.data.role)
-                    );
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.uid == userId &&
+                    request.resource.data.get('role', 'editor') == 'editor';
+      allow update: if isOwner(userId) &&
+                    !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid']);
       allow delete: if isAdmin();
     }
 
@@ -195,7 +193,7 @@ service cloud.firestore {
     }
 
     match /seedanceTemplates/{templateId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
       allow create, update: if isAuthenticated() && isValidId(templateId) && isValidSeedanceTemplate(request.resource.data);
       allow delete: if isAuthenticated() && isValidId(templateId);
     }
@@ -224,7 +222,7 @@ service cloud.firestore {
     }
 
     match /test/{docId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
     }
   }
 }
