@@ -1,3 +1,4 @@
+import Updates from '../components/Updates';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -147,7 +148,7 @@ export default function SuperAdmin() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Tabs
-  const [activeTab, setActiveTab] = useState<'legacy' | 'agent' | 'skills'>('legacy');
+  const [activeTab, setActiveTab] = useState<'legacy' | 'agent' | 'skills' | 'updates'>('legacy');
   
   // Agent Chat States
   const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'model'; text: string }[]>([]);
@@ -1817,7 +1818,15 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
           <Wrench size={18} />
           إدارة مهارات وأدوات العميل
         </button>
+        <button type="button" aria-pressed={activeTab === 'updates'}
+          onClick={() => { setActiveTab('updates'); setEditingTemplate(null); }}
+          className={`px-5 py-3 font-semibold text-sm border-b-2 cursor-pointer ${activeTab === 'updates' ? 'border-primary text-primary' : 'border-transparent text-text-light hover:text-text-dark'}`}>
+          تحديثات التطبيق
+        </button>
       </div>
+
+      {activeTab === 'updates' && <Updates installed={{templates:templates.length,skills:skills.length,tools:tools.length}} />}
+
 
       {/* Legacy Templates Tab */}
       {activeTab === 'legacy' && !editingTemplate && (
