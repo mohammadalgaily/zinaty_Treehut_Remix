@@ -11,7 +11,7 @@ const catalog=read('catalog'),skills=read('skills')
 const hash=data=>createHash('sha256').update(data).digest('hex')
 function requireOK(value,message){if(!value)throw Error(message)}
 async function authorize(req){
- const token=/^Bearer ([^\s]+)$/.exec(req.get('authorization')||'')?.[1]
+ const token=/^Bearer ([^\s]+)$/.exec(req.get('x-th-session')||req.get('authorization')||'')?.[1]
  requireOK(token&&!process.env.FIREBASE_AUTH_EMULATOR_HOST&&!process.env.FIRESTORE_EMULATOR_HOST,'SIGN_IN')
  const app=getApps().find(a=>a.name==='th-video')||initializeApp({projectId:project},'th-video')
  const user=await getAuth(app).verifyIdToken(token)

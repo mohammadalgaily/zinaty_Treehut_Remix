@@ -7,6 +7,6 @@ export async function apiFetch(path:string,init:RequestInit={}) {
   const headers=new Headers(init.headers)
   headers.delete('x-user-api-key')
   headers.delete('x-user-fal-key')
-  headers.set('Authorization','Bearer '+await user.getIdToken())
-  return fetch(target.href,{...init,headers,credentials:'omit',redirect:'error',cache:'no-store'})
+  headers.set(target.pathname==='/api/th6/render'?'X-TH-Session':'Authorization','Bearer '+await user.getIdToken())
+  return fetch(target.pathname+target.search,{...init,headers,credentials:'same-origin',redirect:'error',cache:'no-store'})
 }
