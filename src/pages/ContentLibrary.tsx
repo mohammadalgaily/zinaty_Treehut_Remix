@@ -53,6 +53,7 @@ interface Post {
   imageUrl?: string;
   imageGeneratedAt?: string;
   videoPrompt?: string;
+  durationSeconds?: number | null;
   videoUrl?: string;
   videoGeneratedAt?: string;
   videoStatus?: 'pending' | 'generating' | 'completed' | 'failed';
@@ -309,6 +310,7 @@ export default function ContentLibrary() {
           scenario: adapted.scenario || prev.post.scenario,
           imagePrompt: adapted.imagePrompt || tpl.parsedImagePrompt,
           videoPrompt: adapted.videoPrompt || tpl.parsedVideoPrompt,
+          durationSeconds: adapted.durationSeconds ?? null,
           templateId: tpl.id,
           templateName: tpl.name,
           templateCode: tpl.templateCode,
@@ -381,6 +383,7 @@ export default function ContentLibrary() {
         scenario: editingItem.post.scenario,
         script: editingItem.post.script,
         imagePrompt: editingItem.post.imagePrompt,
+        durationSeconds: editingItem.post.durationSeconds ?? null,
         videoPrompt: editingItem.post.videoPrompt,
         templateId: editingItem.post.templateId || '',
         templateName: editingItem.post.templateName || '',
@@ -457,6 +460,7 @@ export default function ContentLibrary() {
       } else if (editingItem.mediaType === 'image' && editTab === 'video_prompt') {
         const persistedVideoModel = normalizeVideoModel(selectedVideoModel || inferVideoModelFromPost(editingItem.post));
         const generalUpdates: any = {
+          durationSeconds: editingItem.post.durationSeconds ?? null,
           videoPrompt: editingItem.post.videoPrompt,
           videoModel: persistedVideoModel as any,
           idea: editingItem.post.idea,
@@ -550,7 +554,7 @@ export default function ContentLibrary() {
       setPosts(prev => prev.map(p => p.id === post.id ? { ...p, videoStatus: 'generating' } : p));
 
       const modelToUse = inferVideoModelFromPost(post);
-      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16", 3, modelToUse, post.id);
+      const videoUrl = await generateVideo(post.imageUrl, post.videoPrompt, "9:16", 3, modelToUse, post.id, post.durationSeconds ?? undefined);
       const videoGeneratedAt = new Date().toISOString();
 
       await updateDoc(doc(db, 'posts', post.id), {

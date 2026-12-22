@@ -244,6 +244,7 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
         script: prompt.script || '',
         imagePrompt: prompt.imagePrompt,
         videoPrompt: prompt.videoPrompt || '',
+        ...(prompt.durationSeconds != null ? { durationSeconds: prompt.durationSeconds } : {}),
         imageModel: context.imageModel || '',
         videoModel: effectiveVideoModel,
         templateId: resolvedTemplateId,
@@ -276,7 +277,8 @@ export const mediaAgent = async (prompts: any[], context: OrchestrationContext) 
             videoAspectRatio,
             3,
             effectiveVideoModel,
-            postRef.id
+            postRef.id,
+            prompt.durationSeconds
           );
           videoGeneratedAt = new Date().toISOString();
           finalVideoStatus = 'completed';

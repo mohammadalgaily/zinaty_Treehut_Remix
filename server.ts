@@ -1,10 +1,11 @@
+import { videoDuration } from './src/lib/videoDuration.mjs';
 import dotenv from "dotenv";
 dotenv.config({ override: true });
 
 import express from "express";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
-import { fal } from "@fal-ai/client";
+import { createFalClient } from "@fal-ai/client";
 import path from "path";
 import fs from "fs";
 import { initializeApp, getApp, getApps } from "firebase/app";
@@ -127,31 +128,6 @@ const firebaseConfig = JSON.parse(
 const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
 
-let cachedWorkspaceGeminiKeys: string[] = [];
-let cachedWorkspaceGeminiKeysAt = 0;
-
-async function getWorkspaceGeminiKeys(): Promise<string[]> {
-  const now = Date.now();
-  if (cachedWorkspaceGeminiKeys.length > 0 && now - cachedWorkspaceGeminiKeysAt < 60000) {
-    return cachedWorkspaceGeminiKeys;
-  }
-  const found: string[] = [];
-  try {
-    const usersSnap = await getDocs(collection(db, 'users'));
-    for (const uDoc of usersSnap.docs) {
-      const uData = uDoc.data();
-      if (uData.geminiApiKey && typeof uData.geminiApiKey === 'string') {
-        found.push(...uData.geminiApiKey.split(',').map((k: string) => k.trim()).filter((k: string) => k.length > 0));
-      }
-    }
-  } catch (e: any) {
-    console.warn("[resolveApiKeys] Could not read workspace Gemini fallback keys:", e.message);
-  }
-  cachedWorkspaceGeminiKeys = Array.from(new Set(found));
-  cachedWorkspaceGeminiKeysAt = now;
-  return cachedWorkspaceGeminiKeys;
-}
-
 function isRetryableKeyOrCapacityError(error: any): boolean {
   const errStr = `${error?.message || ''} ${JSON.stringify(error || {})}`;
   return (
@@ -175,18 +151,10 @@ async function resolveApiKeys(req: express.Request): Promise<string[]> {
     keys.push(...userKey.split(',').map(k => k.trim()).filter(k => k.length > 0));
   }
 
-  const envKey = process.env.GEMINI_API_KEY;
-  if (envKey && envKey !== 'MY_GEMINI_API_KEY') {
-    keys.push(...envKey.split(',').map(k => k.trim()).filter(k => k.length > 0));
-  }
-
-  const workspaceKeys = await getWorkspaceGeminiKeys();
-  keys.push(...workspaceKeys);
-
+  // Never fall through to another account or shared server billing.
   const uniqueKeys = Array.from(new Set(keys));
-  console.log("[resolveApiKeys] Collected unique keys count:", uniqueKeys.length, "(userHeader:", Boolean(userKey), "env:", Boolean(envKey && envKey !== 'MY_GEMINI_API_KEY'), "workspaceFallback:", workspaceKeys.length, ")");
   if (uniqueKeys.length === 0) {
-    throw new Error('GEMINI_API_KEY environment variable is missing or invalid. Please configure it in the Settings panel.');
+    throw new Error('A personal Gemini key is required. Shared billing is disabled.');
   }
 
   return uniqueKeys;
@@ -419,7 +387,7 @@ When outputting optimized prompt templates, return:
       // Ensure all initial skills are registered/updated with accurate associatedModel scoping
       for (const initSkill of initialSkills) {
         const existingDoc = skillsSnap.docs.find(d => d.id === initSkill.id);
-        if (!existingDoc || existingDoc.data()?.associatedModel !== initSkill.associatedModel || initSkill.id === 'treehut-omni-prompt-engineer') {
+        if (!existingDoc || existingDoc.data()?.associatedModel !== initSkill.associatedModel) {
           await setDoc(doc(db, 'agentSkills', initSkill.id), initSkill, { merge: true });
         }
       }
@@ -682,7 +650,7 @@ async function startServer() {
   const PORT = 3000;
 
   // Run the agent seeder asynchronously so server port binds immediately
-  seedAgentConfig().catch(err => console.warn("Background seedAgentConfig warning:", err));
+  if (process.env.ENABLE_LEGACY_SEED === 'true') seedAgentConfig().catch(err => console.warn("Background seedAgentConfig warning:", err));
 
   app.use(express.json({ limit: '50mb' }));
 
@@ -1203,7 +1171,7 @@ Output your final response in a clean, readable Markdown format with exactly the
             else category = 'scrub';
           }
           
-          let availableTemplates: { id?: string, name: string, instruction: string, description?: string, isCustom?: boolean, group?: string }[] = [];
+          let availableTemplates: { durationSeconds?: number, id?: string, name: string, instruction: string, description?: string, isCustom?: boolean, group?: string }[] = [];
           
           // 1. Define all default templates (synced with SuperAdmin)
           const defaultTemplates = [
@@ -1414,6 +1382,7 @@ Hard cut to a close-up shot directly over sparkling blue swimming pool water. Tw
                   id: explicitMatch.id,
                   name: explicitMatch.name || explicitMatch.title || 'Custom Template',
                   instruction: explicitMatch.instruction,
+                  durationSeconds: explicitMatch.durationSeconds,
                   description: explicitMatch.description || 'Explicitly selected template',
                   isCustom: true,
                   group: isSeedanceTemplate(explicitMatch) ? 'seedance' : (explicitMatch.group || 'omni')
@@ -1437,6 +1406,7 @@ Hard cut to a close-up shot directly over sparkling blue swimming pool water. Tw
                 id: t.id,
                 name: t.name || t.title || 'Custom Template',
                 instruction: t.instruction,
+                durationSeconds: t.durationSeconds,
                 description: t.description || 'Selected pool template',
                 isCustom: true,
                 group: isSeedanceTemplate(t) ? 'seedance' : (t.group || 'omni')
@@ -1459,6 +1429,7 @@ Hard cut to a close-up shot directly over sparkling blue swimming pool water. Tw
                   id: t.id,
                   name: t.name || t.title || 'Custom Template',
                   instruction: t.instruction,
+                  durationSeconds: t.durationSeconds,
                   description: t.description || 'Custom template created in admin panel',
                   isCustom: true,
                   group: templateGroup
@@ -1473,6 +1444,7 @@ Hard cut to a close-up shot directly over sparkling blue swimming pool water. Tw
                   id: t.id,
                   name: t.name || t.title || 'Custom Template',
                   instruction: t.instruction,
+                  durationSeconds: t.durationSeconds,
                   description: t.description || 'Custom template created in admin panel',
                   isCustom: true,
                   group: isSeedanceTemplate(t) ? 'seedance' : (t.group || 'omni')
@@ -1840,6 +1812,7 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
           const modelLabel = isSeedanceModel ? 'Seedance 2.5' : 'Gemini Omni Flash 1.2';
           return res.json({
             dimension: `${modelLabel} Template: ${foundTemplate.name}`,
+            durationSeconds: videoDuration(normalizedTargetModel, 'durationSeconds' in foundTemplate ? foundTemplate.durationSeconds : undefined, videoPrompt),
             selectedTemplateId: foundTemplate.id || '',
             selectedTemplateName: foundTemplate.name,
             templateCode,
@@ -2244,6 +2217,19 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
     }
   }, 20000); // Check every 20 seconds
 
+  // Reject invalid structured timing before any provider or database operation.
+  app.post(['/api/generate-video', '/api/generate-video-fal'], (req,res,next) => {
+    const falRoute = req.path.endsWith('-fal');
+    const model = req.body?.model || (falRoute ? 'seedance-2.5' : 'gemini-omni-1.2-flash');
+    if (falRoute && !['seedance-2.0','seedance-2.5'].includes(model))
+      return res.status(400).json({error:'Model does not match fal route'});
+    if (req.body?.durationSeconds !== undefined) {
+      try { videoDuration(model, req.body.durationSeconds, ''); }
+      catch { return res.status(400).json({error:'Invalid model or durationSeconds'}); }
+    }
+    next();
+  });
+
   app.post("/api/generate-video", async (req, res) => {
     try {
       const apiKeys = await resolveApiKeys(req);
@@ -2284,34 +2270,9 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
             });
           }
 
-          // Extract requested duration in seconds from prompt text if present
-          const extractPromptDurationSec = (rawPrompt: string, defaultSec: number): number => {
-            if (!rawPrompt || typeof rawPrompt !== 'string') return defaultSec;
-            const explicitMatch =
-              rawPrompt.match(/Final duration:\s*(\d+)\s*seconds?/i) ||
-              rawPrompt.match(/Target duration:\s*(\d+)\s*seconds?/i) ||
-              rawPrompt.match(/Generate a\s*(\d+)-second ad/i) ||
-              rawPrompt.match(/(\d+)-second\s+(?:UGC|skincare|loop|video|ad)/i);
-            if (explicitMatch && explicitMatch[1]) {
-              const parsed = parseInt(explicitMatch[1], 10);
-              if (!isNaN(parsed) && parsed > 0) return parsed;
-            }
-            const bracketTsMatches = [...rawPrompt.matchAll(/\[\d+:\d+\s*[–-]\s*\d+:(\d+)\]/g)];
-            if (bracketTsMatches.length > 0) {
-              const lastSec = parseInt(bracketTsMatches[bracketTsMatches.length - 1][1], 10);
-              if (!isNaN(lastSec) && lastSec > 0) return lastSec;
-            }
-            const pipeTsMatches = [...rawPrompt.matchAll(/(?:^|\n)\s*\d+(?:\.\d+)?\s*[–-]\s*(\d+(?:\.\d+)?)s\s*\|/g)];
-            if (pipeTsMatches.length > 0) {
-              const lastSec = Math.ceil(parseFloat(pipeTsMatches[pipeTsMatches.length - 1][1]));
-              if (!isNaN(lastSec) && lastSec > 0) return lastSec;
-            }
-            return defaultSec;
-          };
-
           if (modelToUse === 'gemini-omni-1.2-flash' || modelToUse === 'gemini-omni-flash-preview') {
             // Gemini Omni Flash 1.2 ('gemini-omni-1.2-flash') supports '3s' to '15s' in 1s increments (defaults to '10s' if omitted)
-            const requestedSec = extractPromptDurationSec(finalPrompt, 10);
+            const requestedSec = videoDuration(modelToUse, req.body.durationSeconds, finalPrompt);
             const omniDurationSec = Math.min(Math.max(requestedSec, 3), 15);
             console.log(`Using Gemini Omni Flash 1.2 (gemini-omni-1.2-flash) for video generation (requested=${requestedSec}s, clamped=${omniDurationSec}s)...`);
             const interaction = await ai.interactions.create({
@@ -2519,30 +2480,8 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
     try {
       const { imageBytesBase64, prompt, aspectRatio, postId, model } = req.body;
       const userFalKey = req.headers['x-user-fal-key'] as string;
-      let falKeySource = 'missing';
-      let falKey = '';
-      if (userFalKey && userFalKey.trim().length > 0) {
-        falKey = userFalKey.trim();
-        falKeySource = 'x-user-fal-key';
-      } else if ((process.env.VITE_FAL_KEY || process.env.FAL_KEY || '').trim().length > 0) {
-        falKey = (process.env.VITE_FAL_KEY || process.env.FAL_KEY || '').trim();
-        falKeySource = 'env';
-      }
-
-      if (!falKey) {
-        try {
-          const usersSnap = await getDocs(collection(db, 'users'));
-          for (const uDoc of usersSnap.docs) {
-            const uData = uDoc.data();
-            if (uData.falApiKey && typeof uData.falApiKey === 'string' && uData.falApiKey.trim().length > 0) {
-              falKey = uData.falApiKey.trim();
-              falKeySource = `firestore_user:${uDoc.id}`;
-              break;
-            }
-          }
-        } catch (_e) {}
-      }
-      console.log(`[generate-video-fal] Request received (model=${model || 'seedance-2.5'}, postId=${postId || 'none'}, falKeySource=${falKeySource})`);
+      const falKey = userFalKey?.trim();
+      if (!falKey) return res.status(400).json({error:'A personal fal key is required. Shared billing is disabled.'});
 
       let resolvedImg = await resolveReferenceImage(imageBytesBase64);
       if (!resolvedImg && postId) {
@@ -2577,40 +2516,7 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
 
       const dataUrl = `data:${resolvedImg.mimeType};base64,${resolvedImg.data}`;
 
-      // Extract target duration dynamically from the Seedance 2.5 prompt:
-      // Supports "Final duration: 16 seconds.", "Target duration: 22 seconds", "Generate a 18-second ad", "[00:14–00:18]", and "14–16s |"
-      let targetDurationNum = 18;
-      if (typeof prompt === 'string') {
-        const explicitMatch =
-          prompt.match(/Final duration:\s*(\d+)\s*seconds?/i) ||
-          prompt.match(/Target duration:\s*(\d+)\s*seconds?/i) ||
-          prompt.match(/Generate a\s*(\d+)-second ad/i) ||
-          prompt.match(/(\d+)-second\s+(?:UGC|skincare|loop|video|ad)/i);
-        if (explicitMatch && explicitMatch[1]) {
-          const parsed = parseInt(explicitMatch[1], 10);
-          if (!isNaN(parsed) && parsed > 0) {
-            targetDurationNum = parsed;
-          }
-        } else {
-          const bracketTsMatches = [...prompt.matchAll(/\[\d+:\d+\s*[–-]\s*\d+:(\d+)\]/g)];
-          if (bracketTsMatches.length > 0) {
-            const lastSec = parseInt(bracketTsMatches[bracketTsMatches.length - 1][1], 10);
-            if (!isNaN(lastSec) && lastSec > 0) {
-              targetDurationNum = lastSec;
-            }
-          } else {
-            const pipeTsMatches = [...prompt.matchAll(/(?:^|\n)\s*\d+(?:\.\d+)?\s*[–-]\s*(\d+(?:\.\d+)?)s\s*\|/g)];
-            if (pipeTsMatches.length > 0) {
-              const lastSec = Math.ceil(parseFloat(pipeTsMatches[pipeTsMatches.length - 1][1]));
-              if (!isNaN(lastSec) && lastSec > 0) {
-                targetDurationNum = lastSec;
-              }
-            }
-          }
-        }
-      }
-      // Clamp within Seedance 2.5 valid range (4 to 30 seconds)
-      targetDurationNum = Math.min(Math.max(targetDurationNum, 4), 30);
+      const targetDurationNum = videoDuration(model || 'seedance-2.5', req.body.durationSeconds, prompt);
       const targetDurationStr = String(targetDurationNum);
 
       const uniqueId = `fal-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
@@ -2627,7 +2533,7 @@ ${dynamicSkillsInstructions || "Follow instructions carefully to generate highly
       // Launch background Fal AI Seedance 2.5 generation & permanent Firestore storage
       (async () => {
         try {
-          fal.config({ credentials: falKey });
+          const fal = createFalClient({ credentials: falKey });
           console.log(`[Background Fal] Submitting Seedance 2.5 job ${uniqueId}, model=${model || 'seedance-2.5'}, targetDuration=${targetDurationNum}s...`);
 
           const candidateEndpoints = model === 'seedance-2.0'
