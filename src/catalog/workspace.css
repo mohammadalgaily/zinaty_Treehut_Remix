@@ -48,3 +48,14 @@
 .th-confirm::backdrop{background:#17293966}
 .th-confirm button{padding:9px 21px;margin:18px 0 0 10px;border-radius:10px;background:#eef2f7;cursor:pointer}
 .th-confirm button:last-child{background:#00795c;color:white}
+
+.th .th-card.chosen{grid-column:1/-1}
+.th .th-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:.5rem;margin:.65rem 0}
+.th .th-choices label{display:flex;align-items:center;gap:.5rem;background:white;border:1px solid #dce5ea;padding:.5rem;border-radius:10px;cursor:pointer}
+.th .th-thumb{width:56px;height:62px;object-fit:contain;background:#fff;border-radius:8px}
+.th .th-output{width:min(100%,230px);max-height:410px;object-fit:contain;display:block;border-radius:12px}
+.th .th-run{border-block:1px solid #dae6e1;padding:12px 0;margin:10px 0;overflow-wrap:anywhere}
+.th .th-run fieldset{border:0;min-width:0;padding:0;display:grid;gap:10px}
+.th .th-run figure{font-size:12px;text-align:center}
+.th .th-run video.th-thumb{width:115px;height:105px}
+.th .th-run input[type=file]{max-width:100%}

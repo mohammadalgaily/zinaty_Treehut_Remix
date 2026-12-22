@@ -65,14 +65,16 @@ export function assemble(c,b){
    const t=templates.find(v=>v.id===idea)
    if(!t){warnings.push(idea+' · مسار غير متاح');continue}
    // Cover every eligible product, avoiding all permutations of collection roles.
+   const selected=!b.links?b.products:b.productFirst?b.products.filter(s=>b.links[s]?.includes(idea)):(b.links[idea]||[])
    const covered=new Set()
-   for(const sku of b.products){
+   for(const sku of selected){
     if(covered.has(sku))continue
     for(let i=0;i<t.slots.length;i++){
-     const set=fill(c,t,b.products,sku,i)
+     const set=fill(c,t,selected,sku,i)
      if(set){add(t,set);set.forEach(x=>covered.add(x));break}
     }
    }
+   for(const s of selected)if(!covered.has(s)&&covered.size)warnings.push(idea+' · '+s+' · لا توجد مجموعة مكتملة')
    if(!covered.size)warnings.push(idea+' · '+t.slots.map(s=>s.category).join(' + ')+(t.family==='same'?' · نفس العطر':t.family==='different'?' · عطور مختلفة':''))
   }
  }
@@ -87,7 +89,7 @@ export function stageBatch(c,b,id){
  const {rows,ready}=assemble(c,b)
  if(!ready.length||rows.some(r=>!r.excluded&&r.error))throw Error('INVALID_ROWS')
  return ready.map(r=>({id:id+'-'+r.id,batch:id,name:b.campaign||'TH6',input:r.input,brief:r.brief,refs:r.refs,
-   status:b.mode==='I2V'&&b.review?'review':'planned',date:'',created:Date.now()}))
+   review:b.review,path:b.productFirst?'product':'template',status:b.mode==='I2V'&&b.review?'review':'planned',date:'',created:Date.now()}))
 }
 export function transition(item,event){
  const next={review:{approve:'planned',reject:'revise'},revise:{retry:'review'},planned:{retry:'planned'}}[item.status]?.[event]
@@ -114,4 +116,32 @@ export function readSnapshot(c,text){
    reviewPlan(data,item.input,item.refs)
  }
  return w
+}
+
+// Explicit assignments belong to one path; legacy snapshots remain readable.
+export function assignments(b){
+ if(!b.links)return b
+ const right=[...new Set(Object.values(b.links).flat())]
+ return b.productFirst?{...b,ideas:right}:{...b,products:right}
+}
+export function selectPrimary(b,values){
+ const links=Object.fromEntries(values.map(k=>[k,b.links?.[k]||[]]))
+ return assignments({...b,[b.productFirst?'products':'ideas']:values,links,locked:b.locked||values.length>0})
+}
+export function pair(b,id,values){
+ return assignments({...b,links:{...b.links,[id]:values},locked:true})
+}
+export function suggest(c,b){
+ const result=assemble(c,{...b,strategy:b.focus?'focus':'mix',links:undefined})
+ const links=Object.fromEntries(b.products.map(s=>[s,result.ready.filter(r=>r.input.skus[0]===s&&r.input.variant===0).map(r=>r.t.id)]))
+ return assignments({...b,links,locked:true,strategy:'manual'})
+}
+export function compareRoute(c,b,change){
+ const original=route(c,b),target=route(c,{...b,...change})
+ const changes=b.ideas.map(id=>{
+  const a=original.find(t=>t.id===id),d=target.find(t=>t.id===id)
+  const supported=!!a&&!!d&&JSON.stringify(a.slots)===JSON.stringify(d.slots)&&a.family===d.family
+  return {id,supported,before:a?.seconds,after:d?.seconds}
+ })
+ return {changes,ok:changes.every(x=>x.supported)}
 }

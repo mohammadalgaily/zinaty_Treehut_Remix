@@ -8,7 +8,8 @@ import {APP_BUILD} from '../lib/release'
 import Updates from '../components/Updates'
 import {providers,plan,choices} from './planner.mjs'
 import ProductForm,{fingerprint} from './ProductForm'
-import {readSnapshot,extend,reviewPlan,fresh,assemble,route,stageBatch,transition} from './batch.mjs'
+import {Thumb,MediaImport,MediaProvider,remember,Run,Connection} from './Render'
+import {pair,selectPrimary,suggest,compareRoute,readSnapshot,extend,reviewPlan,fresh,assemble,route,stageBatch,transition} from './batch.mjs'
 import catalog from './catalog.json'
 import skills from './skills.json'
 import {Check,ClipboardList,Layers,Package,Clapperboard,CalendarDays,ArrowLeft,Search,Info} from 'lucide-react'
@@ -19,7 +20,7 @@ const colors=['#ffd2bf','#f9c8df','#e2d9ff','#f8e6aa','#b9eadf','#fbc6c6']
 
 const label=p=>p.fields.PRODUCT_NAME.replace(/^Tree Hut /,'')
 const toggle=(list,id)=>list.includes(id)?list.filter(v=>v!==id):[...list,id]
-const steps=['الاختيار','الإعدادات','المراجعة','الإنتاج التجريبي']
+const steps=['الاختيار','الإعدادات','المراجعة','إعداد المهام']
 const blank=()=>({batch:fresh(),extras:[],items:[],brand:'',notes:{},last:'',revision:0})
 // Cross-origin AI Studio previews can suppress window.confirm.
 function ask(message:string):Promise<boolean>{
@@ -63,6 +64,23 @@ function Tile({p,t}:{p?:any,t?:any}){
  const jar=p&&['scrub','butter'].includes(p.category)
  return <div className="th-art" style={{background:color}} aria-hidden="true">{p?<span className={jar?'jar':'bottle'} style={{background:color}}>TH</span>:<><Clapperboard size={20}/><b>{t.id}</b></>}</div>
 }
+function Assignment({id,b,patch,v,options}){
+ const c=React.useContext(Catalog)
+ const selected=b.links[id]||[],p=b.productFirst
+ const allowed=p?options.filter(t=>t.slots.length===1&&choices(c,t,0).some(x=>x.sku===id)):
+ c.profiles.filter(x=>v.slots.some((s,i)=>choices(c,v,i).some(y=>x.sku===y.sku)))
+ const key=x=>p?x.id:x.sku
+ const list=allowed.map(key)
+ const set=items=>patch(pair(b,id,items))
+ return <section className="th-assign">
+ <b>{p?'اختر قوالب هذا المنتج':'اختر منتجات هذا القالب'} · {selected.length}</b>
+ {!p&&v.slots.length>1&&<p>{v.slots.map(s=>categories[s.category]).join(' + ')} · {v.family==='same'?'نفس العطر':v.family==='different'?'عطور مختلفة':'أي عطر'}</p>}
+ <div className="th-tools"><button onClick={()=>set(list)}>تحديد الكل ({list.length})</button><button onClick={()=>set([])}>مسح</button></div>
+ <div className="th-choices">{allowed.map(x=><label key={key(x)}>
+ <input type="checkbox" checked={selected.includes(key(x))} onChange={()=>set(toggle(selected,key(x)))}/>
+ {!p&&<Thumb hash={c.assets[x.assets.front].sha256}/>}
+ <span dir="ltr">{p?x.id+' · '+x.name+' · '+x.seconds+'s':label(x)}</span></label>)}</div></section>
+}
 function Picker({kind,b,patch,options}){
  const c=React.useContext(Catalog)
  const isP=kind==='products', [q,search]=useState(''),[cat,filter]=useState(''),[pillar,focus]=useState('')
@@ -70,7 +88,7 @@ function Picker({kind,b,patch,options}){
  const key=v=>isP?v.sku:v.id
  const shown=list.filter(v=>(!cat||cat===v.category)&&(!pillar||pillar===v.pillar)&&[key(v),isP?label(v):v.name,v.pillar,v.scent].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
  const selected=b[kind],ids=shown.map(key)
- const update=v=>patch({[kind]:v})
+ const update=v=>patch(selectPrimary(b,v))
  return <section className="th-panel"><div className="th-line"><h2>{isP?'المنتجات':'القوالب'} · {selected.length} / {list.length}</h2>
  <div><button disabled={!shown.length} onClick={()=>update([...new Set([...selected,...ids])])}>تحديد الظاهر ({shown.length})</button> <button onClick={()=>update(selected.filter(x=>!ids.includes(x)))}>إلغاء الظاهر</button></div></div>
  <div className="th-tools"><label><Search size={16}/><input type="search" placeholder={isP?'بحث بالمنتج أو الرمز':'بحث بالفكرة أو الرمز'} value={q} onChange={e=>search(e.target.value)}/></label>
@@ -80,14 +98,25 @@ function Picker({kind,b,patch,options}){
  const id=key(v),on=selected.includes(id)
  return <div key={id} className={'th-card '+(on?'chosen':'')}><label>
  <input type="checkbox" checked={on} onChange={()=>update(toggle(selected,id))}/>
- <Tile p={isP?v:null} t={isP?null:v}/><span><b dir="ltr">{isP?label(v):v.name}</b><small>{categories[v.category]} · {isP?id:v.pillar+' · '+v.seconds+'s'}</small></span>
- </label><details><summary>{isP?'ملف المنتج':v.slots.length>1?'مجموعة من '+v.slots.length+' منتجات':'معاينة الفكرة'}</summary>
+ {isP&&<Thumb hash={c.assets[v.assets.front].sha256}/>}<Tile p={isP?v:null} t={isP?null:v}/><span><b dir="ltr">{isP?label(v):v.name}</b><small>{categories[v.category]} · {isP?id:v.pillar+' · '+v.seconds+'s'}</small></span>
+ </label>{on&&<Assignment id={id} b={b} patch={patch} v={v} options={options}/>}<details><summary>{isP?'ملف المنتج':v.slots.length>1?'مجموعة من '+v.slots.length+' منتجات':'معاينة الفكرة'}</summary>
  <p dir="ltr">{isP?v.visual:v.objective}</p>{!isP&&<><p>{v.slots.map(s=>categories[s.category]).join(' + ')} · {v.family==='same'?'نفس العطر':v.family==='different'?'عطور مختلفة':'أي عطر'}</p>{v.beats.map(a=><p dir="ltr" key={a.start}>{a.start}–{a.end}s · {a.action}</p>)}</>}</details></div>
  })}</div>{!shown.length&&<p>لا توجد نتائج. غيّر الفلاتر.</p>}</section>
 }
 function Bulk({w,save,notify}){
  const c=React.useContext(Catalog),product=sku=>c.profiles.find(p=>p.sku===sku)
- const b=w.batch
+ const old=w.batch
+ const b=useMemo(()=>{
+  if(old.links)return old
+  if(old.productFirst&&old.strategy!=='manual')return suggest(c,old)
+  const migrated=selectPrimary(old,old.productFirst?old.products:old.ideas)
+  for(const {input,t} of assemble(c,old).rows){
+   if(old.productFirst&&t.slots.length>1)continue
+   const k=old.productFirst?input.skus[0]:t.id
+   migrated.links[k]=[...new Set([...(migrated.links[k]||[]),...(old.productFirst?[t.id]:input.skus)])]
+  }
+  return old.productFirst&&old.ideas.some(id=>route(c,old).find(t=>t.id===id)?.slots.length>1)?selectPrimary({...old,productFirst:false,links:Object.fromEntries(old.ideas.map(id=>[id,old.products]))},old.ideas):selectPrimary(migrated,old.productFirst?old.products:old.ideas)
+ },[old,c])
  const patch=x=>save({batch:{...b,...x}})
  const options=route(c,b)
  const {rows,ready,warnings,seconds,cost}=useMemo(()=>assemble(c,b),[c,b])
@@ -107,26 +136,34 @@ function Bulk({w,save,notify}){
   document.querySelector('main')?.scrollTo({top:0})
  }catch{notify('تعذر إعداد الدفعة. راجع التوافق أو مساحة التخزين.')}finally{lock(false)}
  }
+ async function switchModel(change){
+  const {ok,changes}=compareRoute(c,b,change)
+  if(!ok){notify('لا توجد نسخة متوافقة · '+changes.filter(x=>!x.supported).map(x=>x.id).join(', '));return}
+  if(changes.length&&!await ask('استخدام نسخ القوالب الخاصة بالمسار الجديد؟ ستُعاد مراجعة المراجع والصوت والتكلفة وستُمسح تعديلات الصفوف. '+changes.map(x=>x.id+' ('+x.before+'s → '+x.after+'s)').join(' · ')))return
+  patch({...change,overrides:{},skip:[]})
+ }
  const models=<div className="th-tools">
- <label>محرك الفيديو<select aria-label="محرك الفيديو" value={b.model} onChange={e=>patch({model:e.target.value})}>{Object.entries(providers).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
- <label>طريقة الإنتاج<select aria-label="طريقة الإنتاج" value={b.mode} onChange={e=>patch({mode:e.target.value})}><option value="R2V">مراجع إلى فيديو · R2V</option><option value="I2V">صورة أولى إلى فيديو · I2V</option></select></label></div>
- const strategy=b.productFirst&&<div className="th-tools"><label>توزيع القوالب<select value={b.strategy} onChange={e=>patch({strategy:e.target.value})}><option value="manual">اختيار يدوي متعدد</option><option value="mix">تنويع تلقائي</option><option value="focus">ترشيح حسب الهدف</option></select></label>
- {auto&&<label>أفكار لكل منتج<select value={b.quantity} onChange={e=>patch({quantity:+e.target.value})}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>}
- {b.strategy==='focus'&&<select aria-label="الهدف" value={b.focus||''} onChange={e=>patch({focus:e.target.value})}><option value="">أولوية التنويع</option>{[...new Set<string>(options.map(v=>v.pillar))].map(k=><option key={k}>{k}</option>)}</select>}</div>
+ <label>محرك الفيديو<select aria-label="محرك الفيديو" value={b.model} onChange={e=>switchModel({model:e.target.value})}>{Object.entries(providers).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <label>طريقة الإنتاج<select aria-label="طريقة الإنتاج" value={b.mode} onChange={e=>switchModel({mode:e.target.value})}><option value="R2V">مراجع إلى فيديو · R2V</option><option value="I2V">صورة أولى إلى فيديو · I2V</option></select></label></div>
+ const strategy=b.productFirst&&<div className="th-tools">
+ <label>أفكار لكل منتج<select value={b.quantity} onChange={e=>patch({quantity:+e.target.value})}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>
+ <select aria-label="الهدف" value={b.focus||''} onChange={e=>patch({focus:e.target.value})}><option value="">تنويع المحاور</option>{[...new Set<string>(options.map(v=>v.pillar))].map(k=><option key={k}>{k}</option>)}</select>
+ <button disabled={!b.products.length} onClick={async()=>{if(!b.ideas.length||await ask('استبدال الاختيارات بترشيحات قابلة للتعديل؟'))patch(suggest(c,b))}}>اقتراح قوالب للمنتجات المحددة</button></div>
  return <><div className="th-line"><h1>إنشاء بالجملة</h1><button onClick={async()=>{if(await ask('بدء مسودة جديدة؟ ستبقى المكتبة محفوظة.'))save({batch:{...fresh(),rates:b.rates}})}}>مسودة جديدة</button></div>
  <nav className="th-steps">{steps.map((s,i)=><button key={i} aria-pressed={b.step===i} disabled={i>b.step} onClick={()=>go(i)}>{i+1} · {s}</button>)}</nav>
- {b.step===3?<section className="th-panel"><h2>تمت إضافة {w.items.filter(i=>i.batch===w.last).length} خطة إلى المكتبة</h2><p>هذه محاكاة لمسار الإنتاج. لم يتم توليد صور أو فيديو أو استهلاك رصيد.</p>
+ {b.step===3?<section className="th-panel"><h2>تمت إضافة {w.items.filter(i=>i.batch===w.last).length} خطة إلى المكتبة</h2><p>افتح المكتبة لتشغيل الوكيل ومراجعة الصور وإرسال الفيديو. لم يُخصم أي رصيد بعد.</p>
  <Link className="primary" to="/library">فتح مكتبة المحتوى</Link> <button onClick={()=>save({batch:{...fresh(),rates:b.rates}})}>إنشاء دفعة أخرى</button></section>:
  <div className="th-split"><div className="th-stack">
- {b.step===0&&<><section className="th-panel"><div className="th-tools"><button aria-pressed={!b.productFirst} onClick={()=>patch({productFirst:false})}><Layers size={16}/>القالب أولاً</button>
- <button aria-pressed={b.productFirst} onClick={()=>patch({productFirst:true})}><Package size={16}/>المنتج أولاً</button></div>{models}{strategy}
- <p>{auto?'ترشيح بالقواعد من قوالب المنتج الواحد مع تنويع المحاور.':'حدّد عدة بطاقات في القائمتين. نربط كل منتج بالقوالب المتوافقة فقط. للمجموعات اختر جميع المنتجات المطلوبة.'}</p></section>
- {b.productFirst?pick('products'):pick('ideas')}{!auto&&pick(b.productFirst?'ideas':'products')}</>}
+ {b.step===0&&<><MediaImport/><section className="th-panel"><div className="th-tools">
+ {[false,true].map(p=><button key={String(p)} disabled={b.locked&&p!==b.productFirst} aria-pressed={p===b.productFirst} onClick={()=>patch({productFirst:p})}>{p?'المنتج أولاً':'القالب أولاً'}</button>)}
+ {b.locked&&<small>المسار ثابت لهذه الدفعة. لتغييره ابدأ مسودة جديدة.</small>}</div>{models}
+ <p>{b.productFirst?'حدّد المنتجات ثم اختر القوالب داخل كل بطاقة أو استخدم الاقتراحات وعدّلها. لإعلانات المجموعات ابدأ بالقالب.':'حدّد عدة قوالب، ثم أضف منتجات كل قالب داخل بطاقته.'}</p>{strategy}</section>
+ {pick(b.productFirst?'products':'ideas')}</>}
  {b.step===1&&<section className="th-panel"><h2>إعدادات الدفعة</h2><label>اسم الحملة<input value={b.campaign} maxLength={90} onChange={e=>patch({campaign:e.target.value})}/></label>{models}
  <p>عمودي 9:16 · {b.model==='OM'?'360p':'480p'} · المدة حسب توقيت كل قالب</p>
  <div className="th-tools"><label>التنويعات<select value={b.versions} onChange={e=>patch({versions:+e.target.value})}><option value={1}>نسخة واحدة</option><option value={2}>نسختان بإضاءتين مختلفتين</option></select></label>
  <label><input type="checkbox" checked={b.silent} onChange={e=>patch({silent:e.target.checked})}/>بدون صوت</label>
- {b.mode==='I2V'&&<label><input type="checkbox" checked={b.review} onChange={e=>patch({review:e.target.checked})}/>مراجعة الصورة الأولى قبل المتابعة</label>}</div>
+ {b.mode==='I2V'&&<label><input type="checkbox" checked={b.review} onChange={e=>patch({review:e.target.checked})}/>مراجعة النص قبل التنفيذ (اعتماد الصورة إلزامي دائماً)</label>}</div>
  <label>تكلفة ثانية الفيديو بالريال (اختياري) <input type="number" min="0" step="any" value={b.rates[b.model]||''} onChange={e=>patch({rates:{...b.rates,[b.model]:e.target.value}})}/></label><small>تقدير للفيديو فقط حسب سعرك، لا يشمل الصور أو الإعادات.</small>
  <label>ملاحظات للمراجعة، خاصة بهذه الدفعة<textarea maxLength={600} value={b.brief} onChange={e=>patch({brief:e.target.value})}/></label></section>}
 {b.step===2&&<><div className="th-panel"><h2>مراجعة {rows.length} خطة</h2><p>الموافقة هنا على الخطة فقط. تحقق من الحقوق والإصدار قبل التوليد. يمكنك استبعاد أي صف أو تعديل أدوار المجموعة.</p></div>
@@ -139,7 +176,7 @@ function Bulk({w,save,notify}){
  <details><summary>تعديل هذا الصف</summary>
  {r.t.slots.length>1&&r.t.slots.map((s,i)=><label key={i}>{s.key} · {categories[s.category]}<select value={r.input.skus[i]} onChange={e=>{let skus=[...r.input.skus];skus[i]=e.target.value;edit({skus,refs:{}})}}>{choices(c,r.t,i).filter(p=>b.products.includes(p.sku)).map(p=><option value={p.sku} key={p.sku}>{label(p)}</option>)}</select></label>)}
  <label><input type="checkbox" checked={r.input.silent} onChange={e=>edit({silent:e.target.checked})}/>بدون صوت</label>
- {r.job&&<details><summary>استبدال مرجع لهذه الخطة فقط</summary><p>يتم حفظ البصمة فقط. راجع تطابق المنتج والإصدار قبل الاستخدام.</p>{plan(c,r.input).refs.filter(x=>x.type==='reference_image').map(ref=><label key={ref.id}>{ref.slot} · {ref.role}{r.refs[ref.id]?' ✓':''}<input type="file" accept="image/jpeg,image/png" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{const meta=await fingerprint(file);edit({refs:{...r.refs,[ref.id]:meta}})}catch(err){notify(err.message)}}}/></label>)}</details>}
+ {r.job&&<details><summary>استبدال مرجع لهذه الخطة فقط</summary><p>يُحفظ الملف في المتصفح فقط. راجع تطابق المنتج والإصدار قبل الاستخدام.</p>{plan(c,r.input).refs.filter(x=>x.type==='reference_image').map(ref=><label key={ref.id}>{ref.slot} · {ref.role}{r.refs[ref.id]?' ✓':''}<input type="file" accept="image/jpeg,image/png" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{const meta=await fingerprint(file);await remember(meta.sha256,file);edit({refs:{...r.refs,[ref.id]:meta}})}catch(err){notify(err.message)}}}/></label>)}</details>}
  <label>ملاحظة الصف<textarea maxLength={600} value={r.brief} onChange={e=>edit({brief:e.target.value})}/></label>
  <button onClick={()=>patch({overrides:{...b.overrides,[r.id]:{}}})}>إعادة الضبط</button></details></>}</article>
  })}{rows.length>limit&&<button onClick={()=>more(limit+20)}>عرض المزيد</button>}</>}
@@ -152,13 +189,13 @@ function Bulk({w,save,notify}){
  {bad&&<p role="alert">صحح الصفوف غير المتوافقة أو استبعدها.</p>}
  {!ready.length&&<p>اختر منتجات وقوالب متوافقة للمتابعة.</p>}
  {b.step<2?<button className="primary" disabled={!rows.length} onClick={()=>go(b.step+1)}>التالي · {steps[b.step+1]} <ArrowLeft size={15}/></button>:<>
- <button className="primary" disabled={!ready.length||bad||pending} onClick={submit}>محاكاة وإضافة للمكتبة ({ready.length})</button>
+ <button className="primary" disabled={!ready.length||bad||pending} onClick={submit}>إعداد مهام المكتبة ({ready.length})</button>
  <button disabled={!ready.length||bad} onClick={exportRows}>تنزيل خطط المراجعة</button></>}
  {b.step>0&&<button onClick={()=>go(b.step-1)}>رجوع</button>}
- {b.step===0&&<div className="th-chips">{[...(auto?[]:b.ideas),...b.products].map(k=>{const key=product(k)?'products':'ideas';return <button key={k} onClick={()=>patch({[key]:toggle(b[key],k)})}>{product(k)?product(k).scent+' · '+categories[product(k).category]:k} ×</button>})}</div>}
+ {b.step===0&&<div className="th-chips">{(b.productFirst?b.products:b.ideas).map(k=><button key={k} onClick={()=>patch(selectPrimary(b,toggle(b.productFirst?b.products:b.ideas,k)))}>{b.productFirst?product(k).scent+' · '+categories[product(k).category]:k} ×</button>)}</div>}
  </aside></div>}</>
 }
-const statusText={review:'بانتظار مراجعة خطة الصورة',revise:'يحتاج تعديلاً',planned:'خطة فيديو جاهزة'}
+const statusText={review:'مراجعة النص',revise:'يحتاج تعديلاً',planned:'خطة نصية'}
 export default function Workspace(){
  const {user,admin,signIn,signOut}=useAuth()
  const key='th-stage-v12-'+(user?project+'-'+user.uid:'local')
@@ -207,36 +244,36 @@ export default function Workspace(){
  const [view,show]=useState(20)
  const box=<input type="search" value={q} placeholder="بحث" onChange={e=>search(e.target.value)}/>
  const enter=async()=>{try{await signIn()}catch(e){notify('تعذر تسجيل الدخول · '+(e.code||'تحقق من إعدادات Firebase'))}}
- return <Catalog.Provider value={c}><div className="th">
- <header className="th-line"><small><Info size={14}/> اختبار · {APP_BUILD} · {user?'حفظ محلي ومزامنة يدوية':'حفظ في هذا المتصفح'} · لا توليد مدفوع أو نشر</small>
+ return <Catalog.Provider value={c}><MediaProvider uid={user?.uid}><div className="th">
+ <header className="th-line"><small><Info size={14}/> اختبار · {APP_BUILD} · {user?'حفظ محلي ومزامنة يدوية':'حفظ في هذا المتصفح'} · التوليد بموافقة منفصلة · لا نشر</small>
  {user?<div><button disabled={busy} onClick={()=>sync()}>حفظ سحابي</button> <button disabled={busy} onClick={()=>sync(true)}>استعادة</button></div>:<button onClick={()=>connected?enter():nav('/settings')}>ربط Firebase</button>}</header>
  {note&&<p role="status" className="th-alert">{note}</p>}
  {path==='/'&&<><div className="th-line"><h1>لوحة التحكم</h1><Link to="/bulk-create" className="primary">إنشاء بالجملة <ArrowLeft size={16}/></Link></div>
  <div className="th-grid">{[[Package,'المنتجات',c.profiles.length,'/products'],[Layers,'أفكار إبداعية',36,'/bulk-create'],[Clapperboard,'خطط المحتوى',w.items.length,'/library'],[CalendarDays,'خطط مجدولة',w.items.filter(x=>x.date).length,'/calendar']].map(([Icon,name,n,url]:any)=><Link key={name} className="th-panel" to={url}><Icon size={22}/><h2>{name}</h2><strong>{n}</strong></Link>)}</div>
  <section className="th-panel"><h2>مسودة العمل</h2><p>{w.batch.campaign||'TH6.1'} · {w.batch.products.length} منتجات · {providers[w.batch.model]} · {steps[w.batch.step]}</p><Link to="/bulk-create">متابعة المسودة ←</Link></section>
- <section className="th-panel"><h2>آخر الدفعات</h2>{!w.items.length&&<p>ابدأ باختيار المنتجات أو القوالب. تظهر خططك هنا بعد المحاكاة.</p>}{[...new Set<string>(w.items.map(i=>i.batch))].slice(0,6).map(k=>{const group=w.items.filter(i=>i.batch===k);return <p key={k}><Link to="/library">{group[0].name} · {group.length} خطة · {new Date(group[0].created).toLocaleString('ar-SA')}</Link></p>})}</section></>}
+ <section className="th-panel"><h2>آخر الدفعات</h2>{!w.items.length&&<p>ابدأ باختيار المنتجات أو القوالب. تظهر خططك هنا بعد إعداد الدفعة.</p>}{[...new Set<string>(w.items.map(i=>i.batch))].slice(0,6).map(k=>{const group=w.items.filter(i=>i.batch===k);return <p key={k}><Link to="/library">{group[0].name} · {group.length} خطة · {new Date(group[0].created).toLocaleString('ar-SA')}</Link></p>})}</section></>}
  {path==='/bulk-create'&&<Bulk w={w} save={save} notify={notify}/>}
  {(path==='/library'||calendar)&&<><div className="th-line"><h1>{calendar?'تقويم النشر':'مكتبة المحتوى'} · {list.length}</h1>{box}
  <button disabled={!list.length} onClick={()=>download({dispatch:false,jobs:list.map(r=>inspect(c,r))})}>تنزيل النتائج المعروضة</button></div>
  {!list.length&&<section className="th-panel">{calendar?'حدّد تاريخاً لخطة فيديو في المكتبة.':'لا توجد خطط مطابقة.'} <Link to={calendar?'/library':'/bulk-create'}>{calendar?'المكتبة':'إنشاء بالجملة'}</Link></section>}
  {list.slice(0,view).map(i=>{const j=inspect(c,i);return <article key={i.id} className="th-panel"><div className="th-line"><h2>{i.name} · {i.input.key}</h2><small>{statusText[i.status]} · {j.seconds}s</small></div>
  <b dir="ltr">{i.input.skus.map(s=>label(product(s))).join(' + ')}</b>
- <Details job={j}/>
+ <Details job={j}/><Run item={i} job={j} catalog={c} brand={w.brand} ask={ask}/>
  <label>ملاحظات المراجعة<input maxLength={600} value={i.brief} onChange={e=>revise(i.id,{brief:e.target.value})}/></label>
- <div className="th-tools">{i.status==='review'?<><button className="primary" onClick={()=>revise(i.id,transition(i,'approve'))}>اعتماد الخطة</button><button onClick={()=>revise(i.id,transition(i,'reject'))}>طلب تعديل</button></>:i.status==='revise'?<button onClick={()=>revise(i.id,transition(i,'retry'))}>إعادة للمراجعة</button>:<label>موعد مقترح<input type="date" value={i.date} onChange={e=>revise(i.id,{date:e.target.value})}/></label>}
+ <div className="th-tools">{i.status==='review'?<><button className="primary" onClick={()=>revise(i.id,transition(i,'approve'))}>اعتماد النص فقط</button><button onClick={()=>revise(i.id,transition(i,'reject'))}>طلب تعديل</button></>:i.status==='revise'?<button onClick={()=>revise(i.id,transition(i,'retry'))}>إعادة للمراجعة</button>:<label>موعد مقترح<input type="date" value={i.date} onChange={e=>revise(i.id,{date:e.target.value})}/></label>}
  <button onClick={()=>download(j)}>تنزيل الخطة</button>
  <button onClick={async()=>{if(await ask('إزالة هذه الخطة من المكتبة؟'))save({items:w.items.filter(x=>x.id!==i.id)})}}>إزالة</button></div></article>})}
  {list.length>view&&<button onClick={()=>show(view+20)}>عرض المزيد</button>}</>}
  {path==='/products'&&<><div className="th-line"><h1>المنتجات · TH6</h1>{box}</div>
- <ProductForm catalog={c} add={entry=>save({extras:[entry,...(w.extras||[])],batch:{...w.batch,step:0,productFirst:true,products:[...w.batch.products,entry.profile.sku]}})}/>
+ <MediaImport/><ProductForm catalog={c} add={entry=>save({extras:[entry,...(w.extras||[])],batch:{...w.batch}})}/>
  <div className="th-grid">{c.profiles.filter(p=>(label(p)+p.sku).toLowerCase().includes(q.toLowerCase())).map(p=><section key={p.sku} className="th-panel">
- <Tile p={p}/><b dir="ltr">{label(p)}</b><small>{categories[p.category]} · {p.sku}</small>
+ <Thumb hash={c.assets[p.assets.front].sha256}/><Tile p={p}/><b dir="ltr">{label(p)}</b><small>{categories[p.category]} · {p.sku}</small>
  <details><summary>المواصفات والمراجع</summary><pre dir="ltr">{JSON.stringify({...p.fields,visual:p.visual,assets:p.assets,edition:p.edition},null,2)}</pre></details>
  <input placeholder="ملاحظة داخلية" value={w.notes[p.sku]||''} onChange={e=>save({notes:{...w.notes,[p.sku]:e.target.value}})}/>
- <button aria-pressed={w.batch.products.includes(p.sku)} onClick={()=>{save({batch:{...w.batch,step:0,productFirst:true,products:toggle(w.batch.products,p.sku)}})}}>{w.batch.products.includes(p.sku)?'محدد ✓':'إضافة للدفعة'}</button></section>)}</div><Link className="primary" to="/bulk-create">متابعة الاختيار</Link></>}
+ <button aria-pressed={w.batch.products.includes(p.sku)} disabled={w.batch.step===3} onClick={()=>{if((w.batch.locked||w.batch.ideas.length)&&!w.batch.productFirst){notify('هذه دفعة قوالب. أضف المنتج داخل بطاقة القالب.');return}save({batch:selectPrimary({...w.batch,step:0,productFirst:true},toggle(w.batch.products,p.sku))})}}>{w.batch.products.includes(p.sku)?'محدد ✓':'إضافة للدفعة'}</button></section>)}</div><Link className="primary" to="/bulk-create">متابعة الاختيار</Link></>}
  {path==='/brand-settings'&&<section className="th-panel"><h1>هوية العلامة</h1><b>Tree Hut · السعودية</b><p>تظهر المرأة البالغة ضمن حدود الوجه واليدين والساعدين فقط. تبقى قواعد التصوير الخاصة بكل فكرة ضمن القالب.</p>
  <label>ملاحظات العلامة لملف المراجعة<textarea value={w.brand} maxLength={1800} onChange={e=>save({brand:e.target.value})}/></label></section>}
- {path==='/settings'&&<section className="th-panel"><h1>الإعدادات والترقيات</h1><b>{APP_BUILD} · TH6.1</b><p>{project||'معاينة محلية'} · {user?.email||'لا يوجد حساب متصل'}</p>
+ {path==='/settings'&&<section className="th-panel"><h1>الإعدادات والترقيات</h1><Connection/><b>{APP_BUILD} · TH6.1</b><p>{project||'معاينة محلية'} · {user?.email||'لا يوجد حساب متصل'}</p>
  <p>تُحفظ المسودات لكل حساب على حدة. نزّل نسخة قبل تبديل الحساب أو تغيير المتصفح. لا تضع مفاتيح أو بيانات سرية في الملاحظات.</p>
  <div className="th-tools"><button onClick={()=>download(w)}>نسخة احتياطية محلية</button>
  <label>استيراد نسخة محلية<input type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>4000000)throw Error();const state=readSnapshot(catalog,await f.text());if(await ask('استبدال بيانات هذا المتصفح بالنسخة المختارة؟'))save({...state,revision:w.revision})}catch{notify('تعذر استيراد النسخة. تحقق من بنية الملف وحجمه.')}}}/></label>{user?<button onClick={signOut}>خروج</button>:connected&&<button onClick={enter}>تسجيل الدخول باستخدام Google</button>}</div>
@@ -248,5 +285,5 @@ export default function Workspace(){
  {user&&!cloudStage&&<Link to="/workspace">مساحة إدارة البيانات</Link>}
  <Updates/></section>}
  {path==='/super-admin'&&<><h1>{admin?'المدير العام':'معاينة التحديثات'}</h1><Updates/><section className="th-panel"><h2>تعليمات ومهارات TH6.1</h2>{Object.entries(skills).map(([k,v])=><details key={k}><summary>{k}</summary><pre dir="ltr">{String(v)}</pre></details>)}</section></>}
- </div></Catalog.Provider>
+ </div></MediaProvider></Catalog.Provider>
 }

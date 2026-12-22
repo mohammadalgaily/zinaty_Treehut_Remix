@@ -1,3 +1,4 @@
+import {remember} from './media'
 import React,{useState} from 'react'
 const types={scrub:['مقشر','wide_screw'],butter:['زبدة','shallow_screw'],gelWash:['غسول','hinged_flip'],shaveOil:['زيت حلاقة','pump_lateral']}
 export async function fingerprint(file:File){
@@ -23,22 +24,22 @@ export default function ProductForm({catalog,add}){
    for(const k of ['front','material','detail']){
     const file=data.get(k) as File
     if(k==='detail'&&!file.size)continue
-    const a=await fingerprint(file)
+    const a=await fingerprint(file);await remember(a.sha256,file)
     if(Object.values(files).some((v:any)=>v.sha256===a.sha256))throw Error('اختر صورة مختلفة لكل دور')
     const id='local-'+sku+'-'+k+'-'+a.sha256.slice(0,12)
     const role=k==='detail'?(['scrub','butter'].includes(category)?'lid artwork':'closure detail'):k
     files[id]={...a,sku,id,edition,role};assets[k]=id
    }
    const profile={sku,category,brand:'Tree Hut',market:'SA',hardware:types[category][1],version:'TH6.1',edition,assets,scent:field('scent'),visual:field('visual'),approval:'pending',availability:'unknown',fields:{PRODUCT_NAME:field('name'),PACK_DETAILS:field('pack'),SCENT_PROPS:field('cue'),FORMULA_APPEARANCE:field('visual')}}
-   add({profile,files});form.reset();msg('تمت إضافة المنتج إلى الدفعة')
+   add({profile,files});form.reset();msg('تمت إضافة المنتج إلى الكتالوج')
   }catch(err){msg(err.message)}finally{lock(false)}
  }
  return <details className="th-panel"><summary>إضافة منتج إلى الكتالوج التجريبي</summary>
- <p>أدخل مواصفات العبوة بالإنجليزية للمطالبات. نحفظ البصمة والأبعاد فقط. احتفظ بالأصول محلياً.</p>
+ <p>أدخل مواصفات العبوة بالإنجليزية للمطالبات. نحفظ الملفات في المتصفح. احتفظ بالأصول محلياً.</p>
  <form onSubmit={submit} className="th-stack"><div className="th-grid">
  <select name="category" aria-label="نوع المنتج">{Object.entries(types).map(([k,[title,hardware]])=><option value={k} key={k}>{title} · {hardware}</option>)}</select>
  {Object.entries({sku:'SKU',edition:'الإصدار',name:'اسم المنتج',scent:'العطر',pack:'مواصفات العبوة والإغلاق',visual:'القوام واللون',cue:'عناصر العطر للمشاهد الإعلانية'}).map(([k,v])=><label key={k}>{v}<input required name={k} maxLength={k==='sku'?32:300} pattern={k==='sku'?'[A-Za-z0-9_]{3,32}':undefined}/></label>)}
  </div>
  {Object.entries({front:'الواجهة',material:'القوام',detail:'الغطاء (اختياري)'}).map(([k,v])=><label key={k}>{v}<input type="file" required={k!=='detail'} name={k} accept="image/jpeg,image/png"/></label>)}
- <button disabled={busy} className="primary">حفظ وإضافة للدفعة</button><p role="status">{error}</p></form></details>
+ <button disabled={busy} className="primary">حفظ في الكتالوج</button><p role="status">{error}</p></form></details>
 }
