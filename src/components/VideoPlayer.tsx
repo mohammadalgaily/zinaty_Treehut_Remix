@@ -1,3 +1,4 @@
+import {apiFetch} from '../lib/apiFetch'
 import React, { useState, useEffect } from 'react';
 import { Loader2, Video as VideoIcon } from 'lucide-react';
 import { getUserApiKey } from '../lib/gemini';
@@ -65,7 +66,7 @@ export default function VideoPlayer({ src, className = '', controls = false }: V
             headers,
           });
         } else {
-          response = await fetch('/api/proxy-video', {
+          response = await apiFetch('/api/proxy-video', {
             method: 'POST',
             headers,
             body: JSON.stringify({ url: currentSrc })

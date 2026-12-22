@@ -1,3 +1,5 @@
+import Planner from '../catalog/Planner.tsx'
+import {apiFetch} from '../lib/apiFetch'
 import { runOrchestrator, resumeOrchestrator, OrchestrationContext, TemplateProductPair } from '../services/orchestrator';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -222,6 +224,7 @@ export default function BulkCreate() {
   const activePipeline = isSeedanceVideoModel(videoModel) ? 'seedance-2.5' : 'omni-flash';
 
   const handleVideoModelChange = (nextModel: string) => {
+    if(nextModel==='happywan'){setVideoModel(nextModel);return}
     const normalized = normalizeVideoModel(nextModel);
     const nextPipeline = isSeedanceVideoModel(normalized) ? 'seedance-2.5' : 'omni-flash';
     setVideoModel(normalized);
@@ -333,20 +336,9 @@ export default function BulkCreate() {
     setIsChatLoading(true);
 
     try {
-      let userApiKey = null;
-      if (auth.currentUser) {
-        const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
-        if (userDoc.exists() && userDoc.data().geminiApiKey) {
-          userApiKey = userDoc.data().geminiApiKey;
-        }
-      }
+      const headers={'Content-Type':'application/json'};
 
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (userApiKey) {
-        headers['x-user-api-key'] = userApiKey;
-      }
-
-      const response = await fetch('/api/chat', {
+      const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers,
         body: JSON.stringify({ message: userMsg })
@@ -621,6 +613,7 @@ export default function BulkCreate() {
     return cat || 'عام';
   };
 
+  if(videoModel==='happywan')return <Planner signed startProduct={workflowMode==='product-first'} back={()=>setVideoModel(DEFAULT_VIDEO_MODEL)}/>
   return (
     <div className="max-w-7xl mx-auto flex gap-6 relative" dir="rtl">
       <div className={`flex-1 transition-all duration-300 ${isChatOpen ? 'ml-80' : ''} space-y-8`}>
@@ -803,7 +796,7 @@ export default function BulkCreate() {
                             onChange={(e) => handleVideoModelChange(e.target.value)}
                             className="font-bold text-slate-800 outline-none bg-transparent cursor-pointer"
                           >
-                            {VIDEO_MODELS.map(m => (
+                            {[...VIDEO_MODELS,{id:'happywan',name:'HappyWan · TH6'}].map(m => (
                               <option key={m.id} value={m.id}>{m.name}</option>
                             ))}
                           </select>
@@ -1224,7 +1217,7 @@ export default function BulkCreate() {
                           onChange={(e) => handleVideoModelChange(e.target.value)}
                           className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                         >
-                          {VIDEO_MODELS.map(m => (
+                          {[...VIDEO_MODELS,{id:'happywan',name:'HappyWan · TH6'}].map(m => (
                             <option key={m.id} value={m.id}>{m.name}</option>
                           ))}
                         </select>

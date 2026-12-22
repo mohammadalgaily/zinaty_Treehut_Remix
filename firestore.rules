@@ -1,228 +1,56 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
-    function isAuthenticated() {
-      return request.auth != null;
+    // Single Tree Hut workspace. Only trusted provisioning can grant membership.
+    function signed() {
+      return request.auth != null && request.auth.token.email_verified == true &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
-
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+    function member() {
+      return signed() && exists(/databases/$(database)/documents/workspaceMembers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/workspaceMembers/$(request.auth.uid)).data.workspace == 'treehut-sa' &&
+        get(/databases/$(database)/documents/workspaceMembers/$(request.auth.uid)).data.active == true &&
+        get(/databases/$(database)/documents/workspaceMembers/$(request.auth.uid)).data.role in ['admin','editor'];
     }
-
-    function isDocOwner() {
-      return isAuthenticated() && request.auth.uid == resource.data.authorId;
+    function admin() {
+      return member() && get(/databases/$(database)/documents/workspaceMembers/$(request.auth.uid)).data.role == 'admin';
     }
-
-    function uidUnchanged() {
-      return request.auth == null || !('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid;
+    function owner(id) { return member() && request.auth.uid == id; }
+    function authored() { return member() && resource.data.authorId == request.auth.uid; }
+    function mine() { return member() && request.resource.data.authorId == request.auth.uid; }
+    function clean() { return !request.resource.data.keys().hasAny(['apiKey','geminiApiKey','falApiKey','token','credentials','secret']); }
+    match /users/{uid} {
+      allow get: if owner(uid) && resource.data.keys().hasOnly(['uid','displayName','createdAt','preferences']);
+      allow create,update: if owner(uid) && request.resource.data.uid == uid &&
+         request.resource.data.keys().hasOnly(['uid','displayName','createdAt','preferences']);
     }
-
-    function uidNotModified() {
-      return !('uid' in request.resource.data) || request.resource.data.uid == resource.data.uid;
+    match /brandSettings/{uid} {
+      allow get: if owner(uid);
+      allow create,update: if owner(uid) && clean();
+      allow delete: if owner(uid);
     }
-
-    function authorIdUnchanged() {
-      return request.auth == null || !('authorId' in request.resource.data) || request.resource.data.authorId == request.auth.uid;
+    match /products/{id} {
+      allow read: if member();
+      allow create: if mine() && clean();
+      allow update: if (admin() || (authored() && mine())) && clean();
+      allow delete: if admin() || authored();
     }
-
-    function authorIdNotModified() {
-      return request.auth == null || !('authorId' in request.resource.data) || request.resource.data.authorId == resource.data.authorId;
+    match /{kind}/{id} {
+      allow read: if kind in ['campaigns','posts'] && authored();
+      allow create: if kind in ['campaigns','posts'] && mine() && clean();
+      allow update: if kind in ['campaigns','posts'] && authored() && mine() && clean();
+      allow delete: if kind in ['campaigns','posts'] && authored();
+      allow read: if kind == 'seedanceTemplates' && member();
+      allow read: if kind in ['agentSkills','agentTools'] && admin();
+      allow create,update: if kind in ['agentSkills','agentTools','seedanceTemplates'] && admin() && clean();
+      allow delete: if kind in ['agentSkills','agentTools','seedanceTemplates'] && admin();
     }
-
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    match /settings/ai_models {
+      allow read: if member() && resource.data.keys().hasOnly(['defaultVideoModel','defaultImageModel','updatedBy','updatedAt']);
+      allow create,update: if admin() && request.resource.data.keys().hasOnly(['defaultVideoModel','defaultImageModel','updatedBy','updatedAt']) &&
+        request.resource.data.updatedBy == request.auth.uid && request.resource.data.defaultVideoModel in ['gemini-omni-1.2-flash','seedance-2.5','happywan'];
     }
-
-    function isValidEmail(email) {
-      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
-    function isAdmin() {
-      return request.auth != null && (
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
-        (request.auth.token.email == "aimenrollees@gmail.com" && request.auth.token.email_verified == true)
-      );
-    }
-
-    // ===============================================================
-    // Domain Validators
-    // ===============================================================
-    function isValidUser(data) {
-      return data.keys().hasAll(['email', 'role']) &&
-             (!('uid' in data) || (data.uid is string && data.uid.size() < 100)) &&
-             data.email is string && isValidEmail(data.email) && data.email.size() < 100 &&
-             data.role in ['admin', 'editor'] &&
-             (!('geminiApiKey' in data) || (data.geminiApiKey is string && data.geminiApiKey.size() < 2000)) &&
-             (!('createdAt' in data) || data.createdAt is string);
-    }
-
-    function isValidBrandSettings(data) {
-      return data.keys().hasAll(['userId', 'updatedAt']) &&
-             data.userId is string && data.userId.size() > 0 && data.userId.size() < 100 &&
-             (!('guidelinesText' in data) || (data.guidelinesText is string && data.guidelinesText.size() < 50000)) &&
-             (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() < 5000000)) &&
-             (!('colors' in data) || (data.colors is list && data.colors.size() <= 20)) &&
-             (!('fonts' in data) || (data.fonts is list && data.fonts.size() <= 20)) &&
-             data.updatedAt is string;
-    }
-
-    function isValidProduct(data) {
-      return data.keys().hasAll(['name', 'description', 'createdAt', 'authorId']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
-             data.description is string && data.description.size() < 5000 &&
-             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() < 5000000)) &&
-             (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 10)) &&
-             (!('category' in data) || (data.category is string && data.category.size() < 100)) &&
-             data.createdAt is string &&
-             data.authorId is string && data.authorId.size() > 0 && data.authorId.size() < 100;
-    }
-
-    function isValidCampaign(data) {
-      return data.keys().hasAll(['name', 'productIds', 'platforms', 'reviewPrompts', 'numberOfPosts', 'status', 'createdAt', 'authorId']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
-             data.productIds is list && data.productIds.size() <= 100 &&
-             data.platforms is list && data.platforms.size() <= 10 &&
-             data.reviewPrompts is bool &&
-             (!('startDate' in data) || data.startDate is string) &&
-             (!('endDate' in data) || data.endDate is string) &&
-             data.numberOfPosts is number && data.numberOfPosts > 0 && data.numberOfPosts <= 100 &&
-             data.status in ['pending', 'reviewing_prompts', 'generating', 'completed', 'failed'] &&
-             data.createdAt is string &&
-             data.authorId is string && data.authorId.size() > 0 && data.authorId.size() < 100;
-    }
-
-    function isValidPost(data) {
-      return data.keys().hasAll(['campaignId', 'productId', 'platform', 'status', 'createdAt', 'authorId']) &&
-             data.campaignId is string && data.campaignId.size() > 0 && data.campaignId.size() < 100 &&
-             data.productId is string && data.productId.size() > 0 && data.productId.size() < 100 &&
-             data.platform is string && data.platform.size() > 0 && data.platform.size() < 100 &&
-             (!('type' in data) || data.type == null || (data.type is string && data.type in ['image', 'video', 'both'])) &&
-             (!('idea' in data) || data.idea == null || (data.idea is string && data.idea.size() < 20000)) &&
-             (!('scenario' in data) || data.scenario == null || (data.scenario is string && data.scenario.size() < 20000)) &&
-             (!('script' in data) || data.script == null || (data.script is string && data.script.size() < 20000)) &&
-             (!('imagePrompt' in data) || data.imagePrompt == null || (data.imagePrompt is string && data.imagePrompt.size() < 20000)) &&
-             (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() < 5000000)) &&
-             (!('videoUrl' in data) || data.videoUrl == null || (data.videoUrl is string && data.videoUrl.size() < 5000000)) &&
-             (!('videoStatus' in data) || data.videoStatus == null || data.videoStatus is string) &&
-             (!('videoModel' in data) || data.videoModel == null || data.videoModel is string) &&
-             (!('videoPrompt' in data) || data.videoPrompt == null || data.videoPrompt is string) &&
-             (!('scheduledDate' in data) || data.scheduledDate == null || data.scheduledDate is string) &&
-             data.status in ['draft', 'generating', 'approved', 'published', 'scheduled', 'completed', 'failed'] &&
-             data.createdAt is string &&
-             data.authorId is string && data.authorId.size() > 0 && data.authorId.size() < 100;
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isValidAgentSkill(data) {
-      return data.keys().hasAll(['name', 'description', 'instructions', 'enabled']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
-             data.description is string && data.description.size() < 2000 &&
-             data.instructions is string && data.instructions.size() < 50000 &&
-             data.enabled is bool;
-    }
-
-    function isValidAgentTool(data) {
-      return data.keys().hasAll(['name', 'description', 'enabled']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
-             data.description is string && data.description.size() < 2000 &&
-             data.enabled is bool;
-    }
-
-    function isValidSeedanceTemplate(data) {
-      return data.keys().hasAll(['name', 'category', 'instruction']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 200 &&
-             data.category is string && data.category.size() > 0 && data.category.size() < 100 &&
-             data.instruction is string && data.instruction.size() < 50000 &&
-             (!('id' in data) || data.id == null || (data.id is string && data.id.size() < 100)) &&
-             (!('group' in data) || data.group == null || (data.group is string && data.group.size() < 100));
-    }
-
-    // ===============================================================
-    // Rules
-    // ===============================================================
-
-    // Personal settings may contain legacy credentials. No collection scans.
-    match /users/{userId} {
-      allow get: if isOwner(userId);
-      allow create: if isOwner(userId) && request.resource.data.uid == userId &&
-                    request.resource.data.get('role', 'editor') == 'editor';
-      allow update: if isOwner(userId) &&
-                    !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid']);
-      allow delete: if isAdmin();
-    }
-
-    match /brandSettings/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidBrandSettings(request.resource.data);
-      allow update: if isAuthenticated() && isValidBrandSettings(request.resource.data);
-      allow delete: if isOwner(userId) || isAdmin();
-    }
-
-    match /products/{productId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidProduct(request.resource.data);
-      allow update: if isAuthenticated() && isValidProduct(request.resource.data);
-      allow delete: if isAuthenticated();
-    }
-
-    match /campaigns/{campaignId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidCampaign(request.resource.data);
-      allow update: if isAuthenticated() && isValidCampaign(request.resource.data);
-      allow delete: if isAuthenticated();
-    }
-
-    match /posts/{postId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && isValidPost(request.resource.data);
-      allow update: if isAuthenticated() && isValidPost(request.resource.data);
-      allow delete: if isAuthenticated();
-    }
-
-    match /video_operations/{opId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    match /seedanceTemplates/{templateId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidId(templateId) && isValidSeedanceTemplate(request.resource.data);
-      allow delete: if isAuthenticated() && isValidId(templateId);
-    }
-
-    match /agentSkills/{skillId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidId(skillId) && isValidAgentSkill(request.resource.data);
-      allow delete: if isAuthenticated() && isValidId(skillId);
-    }
-
-    match /agentTools/{toolId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isValidId(toolId) && isValidAgentTool(request.resource.data);
-      allow delete: if isAuthenticated() && isValidId(toolId);
-    }
-
-    match /settings/{settingId} {
-      allow read, write: if isAuthenticated();
-    }
-
-    match /firestore_media_storage/{mediaId} {
-      allow read, write: if isAuthenticated();
-      match /chunks/{chunkId} {
-        allow read, write: if isAuthenticated();
-      }
-    }
-
-    match /test/{docId} {
-      allow read: if isAuthenticated();
-    }
+    // No direct client access to grants, job receipts, private media, operation keys or draft snapshots.
+    match /{document=**} { allow read,write: if false; }
   }
 }

@@ -1,10 +1,12 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
-import App from './App.tsx';
+import {connected} from './lib/stage'
+import {lazy,Suspense} from 'react'
+const App=lazy(()=>connected?import('./App.tsx'):import('./catalog/Planner.tsx'))
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Suspense fallback="Tree Hut…"><App /></Suspense>
   </StrictMode>,
 );

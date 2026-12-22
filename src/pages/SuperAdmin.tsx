@@ -1,3 +1,4 @@
+import {apiFetch} from '../lib/apiFetch'
 import Updates from '../components/Updates';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -287,17 +288,7 @@ export default function SuperAdmin() {
       if (user) {
         fetchTemplates();
         fetchSkillsAndTools();
-        try {
-          const userDoc = await getDoc(doc(db, 'users', user.uid));
-          if (userDoc.exists() && userDoc.data().geminiApiKey) {
-            setHasApiKey(true);
-          } else {
-            setHasApiKey(false);
-          }
-        } catch (err) {
-          console.error("Error checking user API key:", err);
-          setHasApiKey(false);
-        }
+        setHasApiKey(false);
       } else {
         setLoading(false);
         setHasApiKey(false);
@@ -465,25 +456,14 @@ export default function SuperAdmin() {
     setAgentLogs([]);
 
     try {
-      let userApiKey = null;
-      if (auth.currentUser) {
-        const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
-        if (userDoc.exists() && userDoc.data().geminiApiKey) {
-          userApiKey = userDoc.data().geminiApiKey;
-        }
-      }
-
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (userApiKey) {
-        headers['x-user-api-key'] = userApiKey;
-      }
+      const headers={'Content-Type':'application/json'};
 
       const apiMessages = updatedMessages.map(msg => ({
         role: msg.role === 'user' ? 'user' : 'model',
         parts: [{ text: msg.text }]
       }));
 
-      const res = await fetch('/api/template-agent/chat', {
+      const res = await apiFetch('/api/template-agent/chat', {
         method: 'POST',
         headers,
         body: JSON.stringify({ messages: apiMessages })
@@ -1269,7 +1249,7 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
       const imageModel = 'gemini-3.1-flash-image-preview';
       const videoModel = template.group === 'seedance' ? 'seedance-2.5' : template.group === 'omni' ? 'gemini-omni-1.2-flash' : 'universal';
 
-      const response = await fetch('/api/template-fixing-agent', {
+      const response = await apiFetch('/api/template-fixing-agent', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1321,7 +1301,7 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
       const imageModel = 'gemini-3.1-flash-image-preview';
       const videoModel = template.group === 'seedance' ? 'seedance-2.5' : template.group === 'omni' ? 'gemini-omni-1.2-flash' : 'universal';
 
-      const response = await fetch('/api/template-fixing-agent', {
+      const response = await apiFetch('/api/template-fixing-agent', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1865,7 +1845,7 @@ Hard cut to a smooth, slow-motion beauty shot of the forearm held up to the ligh
                 onClick={async () => {
                   setLoading(true);
                   try {
-                    const res = await fetch('/api/seed-seedance25-templates', { method: 'POST' });
+                    const res = await apiFetch('/api/seed-seedance25-templates', { method: 'POST' });
                     const data = await res.json();
                     if (!res.ok) throw new Error(data.error || 'فشل مزامنة قوالب Seedance 2.5');
                     await fetchTemplates();

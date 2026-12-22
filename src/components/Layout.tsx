@@ -20,7 +20,7 @@ import { useAuth } from '../lib/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export default function Layout() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, admin } = useAuth();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem('sidebar_collapsed');
@@ -53,7 +53,7 @@ export default function Layout() {
     { to: '/products', icon: Package, label: 'المنتجات' },
     { to: '/brand-settings', icon: Palette, label: 'هوية العلامة' },
     { to: '/settings', icon: Settings, label: 'الإعدادات والترقيات' },
-    { to: '/super-admin', icon: ShieldAlert, label: 'المدير العام' },
+    ...(admin?[{ to: '/super-admin', icon: ShieldAlert, label: 'المدير العام' }]:[]),
   ];
 
   return (

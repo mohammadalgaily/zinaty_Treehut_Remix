@@ -1,34 +1,11 @@
+import {apiFetch} from '../lib/apiFetch'
 import { GoogleGenAI, Type } from "@google/genai";
 import { auth, db } from "./firebase";
 import { doc, getDoc, collection, getDocs, query } from "firebase/firestore";
 import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, normalizeVideoModel } from "./constants";
 
-export async function getUserApiKey(): Promise<string | null> {
-  if (!auth.currentUser) return null;
-  try {
-    const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
-    if (userDoc.exists() && userDoc.data().geminiApiKey) {
-      return userDoc.data().geminiApiKey;
-    }
-  } catch (error) {
-    console.error("Error fetching user API key:", error);
-  }
-  return null;
-}
-
-export async function getUserFalApiKey(): Promise<string | null> {
-  if (!auth.currentUser) return null;
-  try {
-    const userDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
-    if (userDoc.exists() && userDoc.data().falApiKey) {
-      return userDoc.data().falApiKey;
-    }
-  } catch (error) {
-    console.error("Error fetching user Fal API key:", error);
-  }
-  return null;
-}
-
+export async function getUserApiKey():Promise<string|null>{return null}
+export async function getUserFalApiKey():Promise<string|null>{return null}
 async function getGlobalAiSettings() {
   try {
     const settingsDoc = await getDoc(doc(db, 'settings', 'ai_models'));
@@ -76,7 +53,7 @@ export async function generatePostContent(productName: string, productDescriptio
         headers['x-user-api-key'] = userApiKey;
       }
 
-      const response = await fetch('/api/generate-post-content', {
+      const response = await apiFetch('/api/generate-post-content', {
         method: 'POST',
         headers,
         body: JSON.stringify({ productName, productDescription, platforms, brandGuidelines, productCategory, recentDimensions, additionalInstructions })
@@ -156,7 +133,7 @@ export async function generateSeedancePrompts(
         headers['x-user-api-key'] = userApiKey;
       }
       
-      const response = await fetch('/api/generate-seedance-prompts', {
+      const response = await apiFetch('/api/generate-seedance-prompts', {
         method: 'POST',
         headers,
         body: JSON.stringify({ 
@@ -247,7 +224,7 @@ export async function generateImage(prompt: string, aspectRatio: "1:1" | "2:3" |
         headers['x-user-api-key'] = userApiKey;
       }
 
-      const response = await fetch('/api/generate-image', {
+      const response = await apiFetch('/api/generate-image', {
         method: 'POST',
         headers,
         body: JSON.stringify({ prompt, aspectRatio, referenceImageBase64, model: modelToUse })
@@ -323,7 +300,7 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       const endpoint = isSeedance ? '/api/generate-video-fal' : '/api/generate-video';
       console.log(`[generateVideo] Routing video generation -> model=${modelToUse}, endpoint=${endpoint}, postId=${postId || 'none'}`);
 
-      const response = await fetch(endpoint, {
+      const response = await apiFetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({ imageBytesBase64: compactImage, prompt, aspectRatio, model: modelToUse, postId, durationSeconds })
@@ -362,7 +339,7 @@ export async function generateVideo(imageBytesBase64: string, prompt?: string, a
       while (!done) {
         await new Promise(resolve => setTimeout(resolve, 5000));
 
-        const statusResponse = await fetch('/api/generate-video-status', {
+        const statusResponse = await apiFetch('/api/generate-video-status', {
           method: 'POST',
           headers,
           body: JSON.stringify({ operationName })
@@ -438,7 +415,7 @@ export async function generateSchedule(posts: any[], platforms: string[], startD
         headers['x-user-api-key'] = userApiKey;
       }
 
-      const response = await fetch('/api/generate-schedule', {
+      const response = await apiFetch('/api/generate-schedule', {
         method: 'POST',
         headers,
         body: JSON.stringify({ posts, platforms, startDate, endDate })

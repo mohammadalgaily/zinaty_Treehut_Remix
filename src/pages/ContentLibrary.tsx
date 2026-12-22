@@ -1,3 +1,4 @@
+import {apiFetch} from '../lib/apiFetch'
 import React, { useState, useEffect } from 'react';
 import { collection, query, getDocs, where, deleteDoc, doc, updateDoc, addDoc, getDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -589,7 +590,7 @@ export default function ContentLibrary() {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (userApiKey) headers['x-user-api-key'] = userApiKey;
 
-        response = await fetch('/api/proxy-video', {
+        response = await apiFetch('/api/proxy-video', {
           method: 'POST',
           headers,
           body: JSON.stringify({ url })

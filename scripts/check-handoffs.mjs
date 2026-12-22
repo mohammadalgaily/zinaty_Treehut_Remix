@@ -33,6 +33,7 @@ for(const [videoModel,seconds,path] of [['seedance-2.5',22,'/api/generate-video-
       return {ok:true}
     }
   }
+  ctx.apiFetch=ctx.fetch
   ctx.generateVideo=isolate('src/lib/gemini.ts','generateVideo',ctx)
   const media=isolate('src/services/orchestrator.ts','mediaAgent',ctx)
   const retry=isolate('src/pages/ContentLibrary.tsx','handleGenerateVideo',ctx)
@@ -49,13 +50,3 @@ for(const [videoModel,seconds,path] of [['seedance-2.5',22,'/api/generate-video-
   }
 }
 console.log('Mocked bulk, saved post, library regeneration and HTTP payload passed on both routes')
-
-const keys=isolate('server.ts','resolveApiKeys',{
-  process:{env:{GEMINI_API_KEY:'workspace-test-only'}},
-  getDocs:()=>{throw Error('User collection access is forbidden')}
-})
-await assert.rejects(()=>keys({headers:{}}),/personal Gemini key/)
-for(const key of ['one','two']){
-  assert.deepEqual(Array.from(await keys({headers:{'x-user-api-key':key}})),[key])
-}
-console.log('Personal Gemini key isolation and missing-key rejection passed')
