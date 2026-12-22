@@ -43,3 +43,8 @@
 .th-card summary{font-size:12px}
 .th pre{max-height:340px;overflow:auto;white-space:pre-wrap;background:#f5f7fb;padding:12px;font-size:12px;line-height:1.6}
 @media(max-width:1090px){.th-split{grid-template-columns:minmax(0,1fr)}.th-summary{position:static;max-height:none;grid-row:1}.th-chips{max-height:65px}.th-panel{padding:13px;gap:10px}.th-summary{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap}.th-summary details{max-width:100%}.th-steps{gap:4px}}
+
+.th-confirm{margin:auto;width:min(410px,90vw);background:white;color:#23364a;border-radius:16px;padding:24px;box-shadow:0 20px 70px #11223330}
+.th-confirm::backdrop{background:#17293966}
+.th-confirm button{padding:9px 21px;margin:18px 0 0 10px;border-radius:10px;background:#eef2f7;cursor:pointer}
+.th-confirm button:last-child{background:#00795c;color:white}

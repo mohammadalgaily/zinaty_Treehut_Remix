@@ -1,4 +1,4 @@
-# Tree Hut v1.2.0-stage
+# Tree Hut v1.2.1-stage
 
 The dedicated Firebase project is treehut-staging-ksa on Spark. The default Firestore database is in me-central2. Only the verified staging owner can read and write their own studioWorkspaces document. Never deploy the repository's production-db configuration for staging. firestore.staging.rules is the owner-only template, with the email intentionally omitted. The separate firestore.rules file is for the multi-member emulator tests.
 

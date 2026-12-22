@@ -21,6 +21,28 @@ const label=p=>p.fields.PRODUCT_NAME.replace(/^Tree Hut /,'')
 const toggle=(list,id)=>list.includes(id)?list.filter(v=>v!==id):[...list,id]
 const steps=['الاختيار','الإعدادات','المراجعة','الإنتاج التجريبي']
 const blank=()=>({batch:fresh(),extras:[],items:[],brand:'',notes:{},last:'',revision:0})
+// Cross-origin AI Studio previews can suppress window.confirm.
+function ask(message:string):Promise<boolean>{
+ return new Promise(resolve=>{
+  const d=document.createElement('dialog')
+  d.dir='rtl'
+  d.setAttribute('aria-label',message)
+  d.className='th-confirm'
+  const text=document.createElement('p')
+  text.textContent=message
+  const cancel=document.createElement('button')
+  cancel.textContent='إلغاء'
+  cancel.autofocus=true
+  const ok=document.createElement('button')
+  ok.textContent='تأكيد'
+  ok.onclick=()=>d.close('yes')
+  cancel.onclick=()=>d.close('no')
+  d.onclose=()=>{d.remove();resolve(d.returnValue==='yes')}
+  d.append(text,cancel,ok)
+  document.body.append(d)
+  d.showModal()
+ })
+}
 function download(obj){
  const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}))
  const a=document.createElement('a');a.href=url;a.download='TreeHut-TH6-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
@@ -91,7 +113,7 @@ function Bulk({w,save,notify}){
  const strategy=b.productFirst&&<div className="th-tools"><label>توزيع القوالب<select value={b.strategy} onChange={e=>patch({strategy:e.target.value})}><option value="manual">اختيار يدوي متعدد</option><option value="mix">تنويع تلقائي</option><option value="focus">ترشيح حسب الهدف</option></select></label>
  {auto&&<label>أفكار لكل منتج<select value={b.quantity} onChange={e=>patch({quantity:+e.target.value})}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>}
  {b.strategy==='focus'&&<select aria-label="الهدف" value={b.focus||''} onChange={e=>patch({focus:e.target.value})}><option value="">أولوية التنويع</option>{[...new Set<string>(options.map(v=>v.pillar))].map(k=><option key={k}>{k}</option>)}</select>}</div>
- return <><div className="th-line"><h1>إنشاء بالجملة</h1><button onClick={()=>{if(confirm('بدء مسودة جديدة؟ ستبقى المكتبة محفوظة.'))save({batch:{...fresh(),rates:b.rates}})}}>مسودة جديدة</button></div>
+ return <><div className="th-line"><h1>إنشاء بالجملة</h1><button onClick={async()=>{if(await ask('بدء مسودة جديدة؟ ستبقى المكتبة محفوظة.'))save({batch:{...fresh(),rates:b.rates}})}}>مسودة جديدة</button></div>
  <nav className="th-steps">{steps.map((s,i)=><button key={i} aria-pressed={b.step===i} disabled={i>b.step} onClick={()=>go(i)}>{i+1} · {s}</button>)}</nav>
  {b.step===3?<section className="th-panel"><h2>تمت إضافة {w.items.filter(i=>i.batch===w.last).length} خطة إلى المكتبة</h2><p>هذه محاكاة لمسار الإنتاج. لم يتم توليد صور أو فيديو أو استهلاك رصيد.</p>
  <Link className="primary" to="/library">فتح مكتبة المحتوى</Link> <button onClick={()=>save({batch:{...fresh(),rates:b.rates}})}>إنشاء دفعة أخرى</button></section>:
@@ -158,7 +180,7 @@ export default function Workspace(){
    if(pull){
     const snapshot=await getDoc(ref)
     if(!snapshot.exists()){notify('لا توجد نسخة سحابية');return}
-    if(!confirm('استبدال مسودة المتصفح والمكتبة بالنسخة السحابية؟'))return
+    if(!await ask('استبدال مسودة المتصفح والمكتبة بالنسخة السحابية؟'))return
     const state=readSnapshot(catalog,snapshot.data().payload)
     if(!state.batch||!Array.isArray(state.items)||!Array.isArray(state.batch.ideas))throw Error()
     state.items.forEach(i=>reviewPlan(extend(catalog,state.extras),i.input,i.refs))
@@ -203,7 +225,7 @@ export default function Workspace(){
  <label>ملاحظات المراجعة<input maxLength={600} value={i.brief} onChange={e=>revise(i.id,{brief:e.target.value})}/></label>
  <div className="th-tools">{i.status==='review'?<><button className="primary" onClick={()=>revise(i.id,transition(i,'approve'))}>اعتماد الخطة</button><button onClick={()=>revise(i.id,transition(i,'reject'))}>طلب تعديل</button></>:i.status==='revise'?<button onClick={()=>revise(i.id,transition(i,'retry'))}>إعادة للمراجعة</button>:<label>موعد مقترح<input type="date" value={i.date} onChange={e=>revise(i.id,{date:e.target.value})}/></label>}
  <button onClick={()=>download(j)}>تنزيل الخطة</button>
- <button onClick={()=>{if(confirm('إزالة هذه الخطة من المكتبة؟'))save({items:w.items.filter(x=>x.id!==i.id)})}}>إزالة</button></div></article>})}
+ <button onClick={async()=>{if(await ask('إزالة هذه الخطة من المكتبة؟'))save({items:w.items.filter(x=>x.id!==i.id)})}}>إزالة</button></div></article>})}
  {list.length>view&&<button onClick={()=>show(view+20)}>عرض المزيد</button>}</>}
  {path==='/products'&&<><div className="th-line"><h1>المنتجات · TH6</h1>{box}</div>
  <ProductForm catalog={c} add={entry=>save({extras:[entry,...(w.extras||[])],batch:{...w.batch,step:0,productFirst:true,products:[...w.batch.products,entry.profile.sku]}})}/>
@@ -217,12 +239,12 @@ export default function Workspace(){
  {path==='/settings'&&<section className="th-panel"><h1>الإعدادات والترقيات</h1><b>{APP_BUILD} · TH6.1</b><p>{project||'معاينة محلية'} · {user?.email||'لا يوجد حساب متصل'}</p>
  <p>تُحفظ المسودات لكل حساب على حدة. نزّل نسخة قبل تبديل الحساب أو تغيير المتصفح. لا تضع مفاتيح أو بيانات سرية في الملاحظات.</p>
  <div className="th-tools"><button onClick={()=>download(w)}>نسخة احتياطية محلية</button>
- <label>استيراد نسخة محلية<input type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>4000000)throw Error();const state=readSnapshot(catalog,await f.text());if(confirm('استبدال بيانات هذا المتصفح بالنسخة المختارة؟'))save({...state,revision:w.revision})}catch{notify('تعذر استيراد النسخة. تحقق من بنية الملف وحجمه.')}}}/></label>{user?<button onClick={signOut}>خروج</button>:connected&&<button onClick={enter}>تسجيل الدخول باستخدام Google</button>}</div>
+ <label>استيراد نسخة محلية<input type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>4000000)throw Error();const state=readSnapshot(catalog,await f.text());if(await ask('استبدال بيانات هذا المتصفح بالنسخة المختارة؟'))save({...state,revision:w.revision})}catch{notify('تعذر استيراد النسخة. تحقق من بنية الملف وحجمه.')}}}/></label>{user?<button onClick={signOut}>خروج</button>:connected&&<button onClick={enter}>تسجيل الدخول باستخدام Google</button>}</div>
  {cloudStage&&!connected&&<details open><summary>ربط تطبيق Firebase التجريبي</summary>
  <p dir="ltr">Treehut Staging KSA · Firebase Web SDK · {location.hostname}</p>
  <label>معرّف الويب العام (apiKey) لهذا المشروع فقط<input type="password" autoComplete="off" value={web} onChange={e=>setWeb(e.target.value)}/></label>
  <button disabled={!/^AIza[\w-]{35}$/.test(web)} onClick={()=>{localStorage.setItem('th-staging-web-config',web);location.reload()}}>ربط هذا المتصفح</button></details>}
- {user&&<button onClick={()=>{const guest=localStorage.getItem('th-stage-v12-local');if(guest&&confirm('نسخ بيانات المعاينة المحلية بدلاً من النسخة الحالية لهذا الحساب في المتصفح؟'))save({...readSnapshot(catalog,guest),revision:w.revision})}}>نسخ المسودة والمكتبة من المعاينة المحلية</button>}
+ {user&&<button onClick={async()=>{const guest=localStorage.getItem('th-stage-v12-local');if(guest&&await ask('نسخ بيانات المعاينة المحلية بدلاً من النسخة الحالية لهذا الحساب في المتصفح؟'))save({...readSnapshot(catalog,guest),revision:w.revision})}}>نسخ المسودة والمكتبة من المعاينة المحلية</button>}
  {user&&!cloudStage&&<Link to="/workspace">مساحة إدارة البيانات</Link>}
  <Updates/></section>}
  {path==='/super-admin'&&<><h1>{admin?'المدير العام':'معاينة التحديثات'}</h1><Updates/><section className="th-panel"><h2>تعليمات ومهارات TH6.1</h2>{Object.entries(skills).map(([k,v])=><details key={k}><summary>{k}</summary><pre dir="ltr">{String(v)}</pre></details>)}</section></>}
