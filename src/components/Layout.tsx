@@ -1,6 +1,6 @@
 import { APP_BUILD } from '../lib/release';
 import React, { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { 
   LayoutDashboard, 
   Layers, 
@@ -20,7 +20,7 @@ import { useAuth } from '../lib/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export default function Layout() {
-  const { user, signOut, admin } = useAuth();
+  const {user,signOut:exit,admin}=useAuth(); const nav=useNavigate();const signOut=()=>user?exit():nav('/settings');
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       const saved = localStorage.getItem('sidebar_collapsed');
@@ -53,7 +53,7 @@ export default function Layout() {
     { to: '/products', icon: Package, label: 'المنتجات' },
     { to: '/brand-settings', icon: Palette, label: 'هوية العلامة' },
     { to: '/settings', icon: Settings, label: 'الإعدادات والترقيات' },
-    ...(admin?[{ to: '/super-admin', icon: ShieldAlert, label: 'المدير العام' }]:[]),
+    { to: '/super-admin', icon: ShieldAlert, label: admin?'المدير العام':'معاينة التحديثات' },
   ];
 
   return (
@@ -138,13 +138,13 @@ export default function Layout() {
               <div className="p-4 border-t border-slate-100 bg-slate-50/50">
                 <div className="flex items-center gap-3 px-4 py-3 mb-2 rounded-xl bg-white border border-slate-100">
                   <img 
-                    src={user?.photoURL || `https://ui-avatars.com/api/?name=${user?.email}&background=random`} 
+                    src={user?.photoURL || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%2304795c'/%3E%3Ctext x='10' y='25' fill='white'%3ETH%3C/text%3E%3C/svg%3E" }
                     alt="User" 
                     className="w-8 h-8 rounded-full shadow-sm"
                     referrerPolicy="no-referrer"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-slate-800 truncate">{user?.displayName || 'مستخدم'}</p>
+                    <p className="text-sm font-semibold text-slate-800 truncate">{user?.displayName || 'مساحة محلية'}</p>
                     <p className="text-xs text-slate-500 truncate">{user?.email}</p>
                   </div>
                 </div>
@@ -156,7 +156,7 @@ export default function Layout() {
                   className="flex items-center gap-3 px-4 py-2 w-full text-red-600 hover:bg-red-50 rounded-xl transition-colors font-medium text-sm cursor-pointer"
                 >
                   <LogOut size={18} />
-                  <span>تسجيل الخروج</span>
+                  <span>{user?'تسجيل الخروج':'الإعدادات'}</span>
                 </button>
               </div>
             </motion.aside>
@@ -249,14 +249,14 @@ export default function Layout() {
             isCollapsed ? 'p-1.5 justify-center' : 'px-3.5 py-2.5 mb-2'
           }`}>
             <img 
-              src={user?.photoURL || `https://ui-avatars.com/api/?name=${user?.email}&background=random`} 
+              src={user?.photoURL || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%2304795c'/%3E%3Ctext x='10' y='25' fill='white'%3ETH%3C/text%3E%3C/svg%3E" }
               alt="User" 
               className="w-8 h-8 rounded-full shadow-sm shrink-0"
               referrerPolicy="no-referrer"
             />
             {!isCollapsed && (
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-800 truncate">{user?.displayName || 'مستخدم'}</p>
+                <p className="text-sm font-semibold text-slate-800 truncate">{user?.displayName || 'مساحة محلية'}</p>
                 <p className="text-xs text-slate-500 truncate">{user?.email}</p>
               </div>
             )}
@@ -286,7 +286,7 @@ export default function Layout() {
               className="flex items-center gap-3 px-3.5 py-2 w-full text-red-600 hover:bg-red-50 rounded-xl transition-colors font-semibold text-sm mt-1 cursor-pointer"
             >
               <LogOut size={18} />
-              <span>تسجيل الخروج</span>
+              <span>{user?'تسجيل الخروج':'الإعدادات'}</span>
             </button>
           )}
         </div>
@@ -304,7 +304,7 @@ export default function Layout() {
                 hoveredIndex === -1 ? 'bg-red-600 border-red-500' : 'bg-slate-900 border-slate-800'
               } text-white text-xs px-3.5 py-2 rounded-xl shadow-2xl font-semibold pointer-events-none z-[9999] whitespace-nowrap flex items-center border`}
             >
-              <span>{hoveredIndex === -1 ? 'تسجيل الخروج' : navItems[hoveredIndex]?.label}</span>
+              <span>{hoveredIndex === -1 ? (user?'تسجيل الخروج':'الإعدادات') : navItems[hoveredIndex]?.label}</span>
               {/* Arrow pointing directly to the sidebar icon on the right */}
               <div 
                 className={`absolute -right-1.5 top-1/2 -translate-y-1/2 border-y-[5px] border-l-[6px] border-y-transparent ${
@@ -317,7 +317,7 @@ export default function Layout() {
       </motion.aside>
 
       {/* Main Content Pane */}
-      <main className="flex-1 overflow-y-auto bg-slate-50/50">
+      <main className="flex-1 min-w-0 overflow-y-auto bg-slate-50/50">
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}

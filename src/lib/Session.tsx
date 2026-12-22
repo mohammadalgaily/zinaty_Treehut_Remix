@@ -1,6 +1,9 @@
 import React,{useEffect,useState,createContext,useContext} from 'react'
 import {User,onAuthStateChanged} from 'firebase/auth'
 import {realAuth,signInWithGoogle,logOut} from './firebase'
+import {db} from './firebase'
+import {doc,getDocFromServer} from 'firebase/firestore'
+import {cloudStage,connected} from './stage'
 import {apiFetch} from './apiFetch'
 type Session={user:User|null;loading:boolean;admin:boolean;signIn:()=>Promise<void>;signOut:()=>Promise<void>}
 const Context=createContext<Session|undefined>(undefined)
@@ -14,9 +17,14 @@ export function AuthProvider({children}:{children:React.ReactNode}){
    const unsub=onAuthStateChanged(realAuth,async user=>{
      const ticket=++epoch
      notice(false)
-     if(!user){set(closed);return}
+     if(!user||!connected){set(closed);return}
      set({...closed,loading:true})
      try{
+       if(cloudStage){
+         await getDocFromServer(doc(db,'studioWorkspaces',user.uid))
+         if(ticket===epoch)set({user,admin:false,loading:false})
+         return
+       }
        const resp=await apiFetch('/api/session')
        if(!resp.ok)throw Error()
        const data=await resp.json()

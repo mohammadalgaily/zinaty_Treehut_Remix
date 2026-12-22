@@ -1,0 +1,230 @@
+import React,{useState,useEffect,useMemo} from 'react'
+import {Link,useNavigate,useLocation} from 'react-router-dom'
+import {useAuth} from '../lib/AuthContext'
+import {doc,getDoc,runTransaction} from 'firebase/firestore'
+import {db} from '../lib/firebase'
+import {cloudStage,connected,project} from '../lib/stage'
+import {APP_BUILD} from '../lib/release'
+import Updates from '../components/Updates'
+import {providers,plan,choices} from './planner.mjs'
+import ProductForm,{fingerprint} from './ProductForm'
+import {readSnapshot,extend,reviewPlan,fresh,assemble,route,stageBatch,transition} from './batch.mjs'
+import catalog from './catalog.json'
+import skills from './skills.json'
+import {Check,ClipboardList,Layers,Package,Clapperboard,CalendarDays,ArrowLeft,Search,Info} from 'lucide-react'
+import './workspace.css'
+const Catalog=React.createContext<any>(catalog)
+const categories:any={scrub:'مقشر',gelWash:'غسول',shaveOil:'زيت حلاقة',butter:'زبدة',collection:'مجموعة'}
+const colors=['#ffd2bf','#f9c8df','#e2d9ff','#f8e6aa','#b9eadf','#fbc6c6']
+
+const label=p=>p.fields.PRODUCT_NAME.replace(/^Tree Hut /,'')
+const toggle=(list,id)=>list.includes(id)?list.filter(v=>v!==id):[...list,id]
+const steps=['الاختيار','الإعدادات','المراجعة','الإنتاج التجريبي']
+const blank=()=>({batch:fresh(),extras:[],items:[],brand:'',notes:{},last:'',revision:0})
+function download(obj){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}))
+ const a=document.createElement('a');a.href=url;a.download='TreeHut-TH6-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
+}
+function inspect(c,row){
+ const j=reviewPlan(c,row.input,row.refs)
+ return {...j,reviewNotes:row.brief,referenceOverrides:row.refs||{},dispatch:false}
+}
+function Details({job}){
+ return <details><summary>المطالبات والمراجع · {job.refs.length}</summary>
+ {job.refs.map((r,i)=><p dir="ltr" key={i}>{r.alias} · {r.role} · {r.id}</p>)}
+ {[['ملاحظات المراجعة',job.holds.join('\n')],['مطالبة الصورة الأولى',job.imagePrompt],['مطالبة الفيديو',job.videoPrompt],['الطلب التجريبي',JSON.stringify(job.request,null,2)]].map(([k,v])=>v?<details key={k}><summary>{k}</summary><pre dir="ltr">{v}</pre><button onClick={async e=>{const target=e.currentTarget;try{await navigator.clipboard.writeText(v);target.textContent='تم النسخ'}catch{target.textContent='حدّد النص للنسخ'}}}>نسخ</button></details>:null)}
+ </details>
+}
+function Tile({p,t}:{p?:any,t?:any}){
+ const c=React.useContext(Catalog)
+ const color=colors[(p?c.profiles.indexOf(p):Number(t.id.slice(1))-1)%colors.length]
+ const jar=p&&['scrub','butter'].includes(p.category)
+ return <div className="th-art" style={{background:color}} aria-hidden="true">{p?<span className={jar?'jar':'bottle'} style={{background:color}}>TH</span>:<><Clapperboard size={20}/><b>{t.id}</b></>}</div>
+}
+function Picker({kind,b,patch,options}){
+ const c=React.useContext(Catalog)
+ const isP=kind==='products', [q,search]=useState(''),[cat,filter]=useState(''),[pillar,focus]=useState('')
+ const list=isP?c.profiles:options
+ const key=v=>isP?v.sku:v.id
+ const shown=list.filter(v=>(!cat||cat===v.category)&&(!pillar||pillar===v.pillar)&&[key(v),isP?label(v):v.name,v.pillar,v.scent].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+ const selected=b[kind],ids=shown.map(key)
+ const update=v=>patch({[kind]:v})
+ return <section className="th-panel"><div className="th-line"><h2>{isP?'المنتجات':'القوالب'} · {selected.length} / {list.length}</h2>
+ <div><button disabled={!shown.length} onClick={()=>update([...new Set([...selected,...ids])])}>تحديد الظاهر ({shown.length})</button> <button onClick={()=>update(selected.filter(x=>!ids.includes(x)))}>إلغاء الظاهر</button></div></div>
+ <div className="th-tools"><label><Search size={16}/><input type="search" placeholder={isP?'بحث بالمنتج أو الرمز':'بحث بالفكرة أو الرمز'} value={q} onChange={e=>search(e.target.value)}/></label>
+ <select aria-label={isP?'فئة المنتج':'فئة القالب'} value={cat} onChange={e=>filter(e.target.value)}><option value="">كل الفئات</option>{Object.keys(categories).filter(k=>!isP||k!=='collection').map(k=><option key={k} value={k}>{categories[k]}</option>)}</select>
+ {!isP&&<select aria-label="المحور" value={pillar} onChange={e=>focus(e.target.value)}><option value="">كل المحاور</option>{[...new Set<string>(list.map(v=>v.pillar))].map(x=><option key={x}>{x}</option>)}</select>}</div>
+ <div className="th-grid th-scroll">{shown.map(v=>{
+ const id=key(v),on=selected.includes(id)
+ return <div key={id} className={'th-card '+(on?'chosen':'')}><label>
+ <input type="checkbox" checked={on} onChange={()=>update(toggle(selected,id))}/>
+ <Tile p={isP?v:null} t={isP?null:v}/><span><b dir="ltr">{isP?label(v):v.name}</b><small>{categories[v.category]} · {isP?id:v.pillar+' · '+v.seconds+'s'}</small></span>
+ </label><details><summary>{isP?'ملف المنتج':v.slots.length>1?'مجموعة من '+v.slots.length+' منتجات':'معاينة الفكرة'}</summary>
+ <p dir="ltr">{isP?v.visual:v.objective}</p>{!isP&&<><p>{v.slots.map(s=>categories[s.category]).join(' + ')} · {v.family==='same'?'نفس العطر':v.family==='different'?'عطور مختلفة':'أي عطر'}</p>{v.beats.map(a=><p dir="ltr" key={a.start}>{a.start}–{a.end}s · {a.action}</p>)}</>}</details></div>
+ })}</div>{!shown.length&&<p>لا توجد نتائج. غيّر الفلاتر.</p>}</section>
+}
+function Bulk({w,save,notify}){
+ const c=React.useContext(Catalog),product=sku=>c.profiles.find(p=>p.sku===sku)
+ const b=w.batch
+ const patch=x=>save({batch:{...b,...x}})
+ const options=route(c,b)
+ const {rows,ready,warnings,seconds,cost}=useMemo(()=>assemble(c,b),[c,b])
+ const auto=b.productFirst&&b.strategy!=='manual'
+ const [limit,more]=useState(20)
+ const [pending,lock]=useState(false)
+ const go=step=>{patch({step});document.querySelector('main')?.scrollTo({top:0})}
+ const bad=rows.some(r=>r.error&&!r.excluded)
+ const pick=kind=><Picker key={kind} kind={kind} b={b} patch={patch} options={options}/>
+ const exportRows=()=>download({dispatch:false,campaign:b.campaign,brand:w.brand,jobs:ready.map(r=>inspect(c,r))})
+ const submit=async()=>{
+ if(pending||bad||!ready.length)return
+ lock(true)
+ try{
+  const id=crypto.randomUUID(),items=stageBatch(c,b,id)
+  save({items:[...items,...w.items],last:id,batch:{...b,step:3}})
+  document.querySelector('main')?.scrollTo({top:0})
+ }catch{notify('تعذر إعداد الدفعة. راجع التوافق أو مساحة التخزين.')}finally{lock(false)}
+ }
+ const models=<div className="th-tools">
+ <label>محرك الفيديو<select aria-label="محرك الفيديو" value={b.model} onChange={e=>patch({model:e.target.value})}>{Object.entries(providers).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <label>طريقة الإنتاج<select aria-label="طريقة الإنتاج" value={b.mode} onChange={e=>patch({mode:e.target.value})}><option value="R2V">مراجع إلى فيديو · R2V</option><option value="I2V">صورة أولى إلى فيديو · I2V</option></select></label></div>
+ const strategy=b.productFirst&&<div className="th-tools"><label>توزيع القوالب<select value={b.strategy} onChange={e=>patch({strategy:e.target.value})}><option value="manual">اختيار يدوي متعدد</option><option value="mix">تنويع تلقائي</option><option value="focus">ترشيح حسب الهدف</option></select></label>
+ {auto&&<label>أفكار لكل منتج<select value={b.quantity} onChange={e=>patch({quantity:+e.target.value})}>{[1,2,3,4,5,6].map(n=><option key={n}>{n}</option>)}</select></label>}
+ {b.strategy==='focus'&&<select aria-label="الهدف" value={b.focus||''} onChange={e=>patch({focus:e.target.value})}><option value="">أولوية التنويع</option>{[...new Set<string>(options.map(v=>v.pillar))].map(k=><option key={k}>{k}</option>)}</select>}</div>
+ return <><div className="th-line"><h1>إنشاء بالجملة</h1><button onClick={()=>{if(confirm('بدء مسودة جديدة؟ ستبقى المكتبة محفوظة.'))save({batch:{...fresh(),rates:b.rates}})}}>مسودة جديدة</button></div>
+ <nav className="th-steps">{steps.map((s,i)=><button key={i} aria-pressed={b.step===i} disabled={i>b.step} onClick={()=>go(i)}>{i+1} · {s}</button>)}</nav>
+ {b.step===3?<section className="th-panel"><h2>تمت إضافة {w.items.filter(i=>i.batch===w.last).length} خطة إلى المكتبة</h2><p>هذه محاكاة لمسار الإنتاج. لم يتم توليد صور أو فيديو أو استهلاك رصيد.</p>
+ <Link className="primary" to="/library">فتح مكتبة المحتوى</Link> <button onClick={()=>save({batch:{...fresh(),rates:b.rates}})}>إنشاء دفعة أخرى</button></section>:
+ <div className="th-split"><div className="th-stack">
+ {b.step===0&&<><section className="th-panel"><div className="th-tools"><button aria-pressed={!b.productFirst} onClick={()=>patch({productFirst:false})}><Layers size={16}/>القالب أولاً</button>
+ <button aria-pressed={b.productFirst} onClick={()=>patch({productFirst:true})}><Package size={16}/>المنتج أولاً</button></div>{models}{strategy}
+ <p>{auto?'ترشيح بالقواعد من قوالب المنتج الواحد مع تنويع المحاور.':'حدّد عدة بطاقات في القائمتين. نربط كل منتج بالقوالب المتوافقة فقط. للمجموعات اختر جميع المنتجات المطلوبة.'}</p></section>
+ {b.productFirst?pick('products'):pick('ideas')}{!auto&&pick(b.productFirst?'ideas':'products')}</>}
+ {b.step===1&&<section className="th-panel"><h2>إعدادات الدفعة</h2><label>اسم الحملة<input value={b.campaign} maxLength={90} onChange={e=>patch({campaign:e.target.value})}/></label>{models}
+ <p>عمودي 9:16 · {b.model==='OM'?'360p':'480p'} · المدة حسب توقيت كل قالب</p>
+ <div className="th-tools"><label>التنويعات<select value={b.versions} onChange={e=>patch({versions:+e.target.value})}><option value={1}>نسخة واحدة</option><option value={2}>نسختان بإضاءتين مختلفتين</option></select></label>
+ <label><input type="checkbox" checked={b.silent} onChange={e=>patch({silent:e.target.checked})}/>بدون صوت</label>
+ {b.mode==='I2V'&&<label><input type="checkbox" checked={b.review} onChange={e=>patch({review:e.target.checked})}/>مراجعة الصورة الأولى قبل المتابعة</label>}</div>
+ <label>تكلفة ثانية الفيديو بالريال (اختياري) <input type="number" min="0" step="any" value={b.rates[b.model]||''} onChange={e=>patch({rates:{...b.rates,[b.model]:e.target.value}})}/></label><small>تقدير للفيديو فقط حسب سعرك، لا يشمل الصور أو الإعادات.</small>
+ <label>ملاحظات للمراجعة، خاصة بهذه الدفعة<textarea maxLength={600} value={b.brief} onChange={e=>patch({brief:e.target.value})}/></label></section>}
+{b.step===2&&<><div className="th-panel"><h2>مراجعة {rows.length} خطة</h2><p>الموافقة هنا على الخطة فقط. تحقق من الحقوق والإصدار قبل التوليد. يمكنك استبعاد أي صف أو تعديل أدوار المجموعة.</p></div>
+ {rows.slice(0,limit).map(r=>{
+ const edit=x=>patch({overrides:{...b.overrides,[r.id]:{...b.overrides[r.id],...x}}})
+ return <article className="th-panel" key={r.id}><div className="th-line"><b dir="ltr">{r.t.id} · {r.t.name} · {r.t.seconds}s · V{r.input.variant+1}</b>
+ <label><input type="checkbox" checked={!r.excluded} onChange={()=>patch({skip:toggle(b.skip,r.id)})}/>تضمين</label></div>
+ <p>{r.input.skus.map(s=>label(product(s))).join(' + ')}</p>
+ {!r.excluded&&<>{r.error?<p role="alert">راجع اختلاف المنتجات وتوافق العطر · {r.error}</p>:<><small>{r.job.holds.length} شروط للمراجعة قبل التوليد</small><Details job={r.job}/></>}
+ <details><summary>تعديل هذا الصف</summary>
+ {r.t.slots.length>1&&r.t.slots.map((s,i)=><label key={i}>{s.key} · {categories[s.category]}<select value={r.input.skus[i]} onChange={e=>{let skus=[...r.input.skus];skus[i]=e.target.value;edit({skus,refs:{}})}}>{choices(c,r.t,i).filter(p=>b.products.includes(p.sku)).map(p=><option value={p.sku} key={p.sku}>{label(p)}</option>)}</select></label>)}
+ <label><input type="checkbox" checked={r.input.silent} onChange={e=>edit({silent:e.target.checked})}/>بدون صوت</label>
+ {r.job&&<details><summary>استبدال مرجع لهذه الخطة فقط</summary><p>يتم حفظ البصمة فقط. راجع تطابق المنتج والإصدار قبل الاستخدام.</p>{plan(c,r.input).refs.filter(x=>x.type==='reference_image').map(ref=><label key={ref.id}>{ref.slot} · {ref.role}{r.refs[ref.id]?' ✓':''}<input type="file" accept="image/jpeg,image/png" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;try{const meta=await fingerprint(file);edit({refs:{...r.refs,[ref.id]:meta}})}catch(err){notify(err.message)}}}/></label>)}</details>}
+ <label>ملاحظة الصف<textarea maxLength={600} value={r.brief} onChange={e=>edit({brief:e.target.value})}/></label>
+ <button onClick={()=>patch({overrides:{...b.overrides,[r.id]:{}}})}>إعادة الضبط</button></details></>}</article>
+ })}{rows.length>limit&&<button onClick={()=>more(limit+20)}>عرض المزيد</button>}</>}
+ </div>
+ <aside className="th-panel th-summary"><h2><ClipboardList size={18}/> ملخص الدفعة</h2>
+ <div className="th-count"><strong>{ready.length}</strong> خطة متوافقة · {seconds} ث</div>
+ <p>{b.products.length} منتجات · {auto?new Set(rows.map(x=>x.t.id)).size:b.ideas.length} قوالب · {b.versions} ×</p>
+ <small>{cost===null?'التكلفة غير محددة':cost.toFixed(2)+' ر.س تقديري'} · صفر إنفاق فعلي</small>
+ {warnings.length>0&&<details open><summary>تنبيهات التوافق ({warnings.length})</summary><div className="th-alert">{warnings.map((msg,i)=><p key={i}>{msg}</p>)}</div></details>}
+ {bad&&<p role="alert">صحح الصفوف غير المتوافقة أو استبعدها.</p>}
+ {!ready.length&&<p>اختر منتجات وقوالب متوافقة للمتابعة.</p>}
+ {b.step<2?<button className="primary" disabled={!rows.length} onClick={()=>go(b.step+1)}>التالي · {steps[b.step+1]} <ArrowLeft size={15}/></button>:<>
+ <button className="primary" disabled={!ready.length||bad||pending} onClick={submit}>محاكاة وإضافة للمكتبة ({ready.length})</button>
+ <button disabled={!ready.length||bad} onClick={exportRows}>تنزيل خطط المراجعة</button></>}
+ {b.step>0&&<button onClick={()=>go(b.step-1)}>رجوع</button>}
+ {b.step===0&&<div className="th-chips">{[...(auto?[]:b.ideas),...b.products].map(k=>{const key=product(k)?'products':'ideas';return <button key={k} onClick={()=>patch({[key]:toggle(b[key],k)})}>{product(k)?product(k).scent+' · '+categories[product(k).category]:k} ×</button>})}</div>}
+ </aside></div>}</>
+}
+const statusText={review:'بانتظار مراجعة خطة الصورة',revise:'يحتاج تعديلاً',planned:'خطة فيديو جاهزة'}
+export default function Workspace(){
+ const {user,admin,signIn,signOut}=useAuth()
+ const key='th-stage-v12-'+(user?project+'-'+user.uid:'local')
+ const [w,set]=useState<any>(()=>{try{return readSnapshot(catalog,localStorage.getItem(key))}catch{return blank()}})
+ const c=useMemo(()=>extend(catalog,w.extras),[w.extras]), product=sku=>c.profiles.find(p=>p.sku===sku)
+ const [web,setWeb]=useState('')
+ const [note,notify]=useState(''),[q,search]=useState(''),[busy,lock]=useState(false)
+ const {pathname:path}=useLocation(),nav=useNavigate()
+ useEffect(()=>{document.querySelector('main')?.scrollTo({top:0});search('');notify('')},[path])
+ function save(changes){
+  const next={...w,...changes}
+  try{localStorage.setItem(key,JSON.stringify(next));set(next);notify('')}catch{notify('تعذر الحفظ المحلي. راجع مساحة التخزين.');throw Error('STORAGE')}
+ }
+ async function sync(pull=false){
+  if(!user)return
+  lock(true)
+  try{
+   const ref=doc(db,'studioWorkspaces',user.uid)
+   if(pull){
+    const snapshot=await getDoc(ref)
+    if(!snapshot.exists()){notify('لا توجد نسخة سحابية');return}
+    if(!confirm('استبدال مسودة المتصفح والمكتبة بالنسخة السحابية؟'))return
+    const state=readSnapshot(catalog,snapshot.data().payload)
+    if(!state.batch||!Array.isArray(state.items)||!Array.isArray(state.batch.ideas))throw Error()
+    state.items.forEach(i=>reviewPlan(extend(catalog,state.extras),i.input,i.refs))
+    save({...state,revision:snapshot.data().revision})
+   }else{
+    const payload=JSON.stringify(w)
+    readSnapshot(catalog,payload)
+    if(new Blob([payload]).size>800000)throw Error('SIZE')
+    await runTransaction(db,async tx=>{
+     const current=await tx.get(ref)
+     if((current.data()?.revision||0)!==w.revision)throw Error('STALE')
+     tx.set(ref,{payload,revision:w.revision+1})
+    })
+    const latest=readSnapshot(catalog,localStorage.getItem(key))
+    save({...latest,revision:w.revision+1})
+   }
+   notify('تمت المزامنة مع Firebase')
+  }catch(e){notify(e.message==='STALE'?'توجد نسخة أحدث. نزّل نسخة احتياطية قبل الاستعادة.':e.message==='SIZE'?'الحجم أكبر من حد المزامنة. نزّل نسخة محلية.':'تعذرت المزامنة. تحقق من صلاحية الحساب والاتصال.')}finally{lock(false)}
+ }
+ const revise=(id,changes)=>save({items:w.items.map(x=>x.id===id?{...x,...changes}:x)})
+ const calendar=path==='/calendar'
+ const list=w.items.filter(i=>(!calendar||i.date)&&[i.name,i.input.key,...i.input.skus.map(s=>label(product(s)))].join(' ').toLowerCase().includes(q.toLowerCase()))
+ if(calendar)list.sort((a,b)=>a.date.localeCompare(b.date))
+ const [view,show]=useState(20)
+ const box=<input type="search" value={q} placeholder="بحث" onChange={e=>search(e.target.value)}/>
+ const enter=async()=>{try{await signIn()}catch(e){notify('تعذر تسجيل الدخول · '+(e.code||'تحقق من إعدادات Firebase'))}}
+ return <Catalog.Provider value={c}><div className="th">
+ <header className="th-line"><small><Info size={14}/> اختبار · {APP_BUILD} · {user?'حفظ محلي ومزامنة يدوية':'حفظ في هذا المتصفح'} · لا توليد مدفوع أو نشر</small>
+ {user?<div><button disabled={busy} onClick={()=>sync()}>حفظ سحابي</button> <button disabled={busy} onClick={()=>sync(true)}>استعادة</button></div>:<button onClick={()=>connected?enter():nav('/settings')}>ربط Firebase</button>}</header>
+ {note&&<p role="status" className="th-alert">{note}</p>}
+ {path==='/'&&<><div className="th-line"><h1>لوحة التحكم</h1><Link to="/bulk-create" className="primary">إنشاء بالجملة <ArrowLeft size={16}/></Link></div>
+ <div className="th-grid">{[[Package,'المنتجات',c.profiles.length,'/products'],[Layers,'أفكار إبداعية',36,'/bulk-create'],[Clapperboard,'خطط المحتوى',w.items.length,'/library'],[CalendarDays,'خطط مجدولة',w.items.filter(x=>x.date).length,'/calendar']].map(([Icon,name,n,url]:any)=><Link key={name} className="th-panel" to={url}><Icon size={22}/><h2>{name}</h2><strong>{n}</strong></Link>)}</div>
+ <section className="th-panel"><h2>مسودة العمل</h2><p>{w.batch.campaign||'TH6.1'} · {w.batch.products.length} منتجات · {providers[w.batch.model]} · {steps[w.batch.step]}</p><Link to="/bulk-create">متابعة المسودة ←</Link></section>
+ <section className="th-panel"><h2>آخر الدفعات</h2>{!w.items.length&&<p>ابدأ باختيار المنتجات أو القوالب. تظهر خططك هنا بعد المحاكاة.</p>}{[...new Set<string>(w.items.map(i=>i.batch))].slice(0,6).map(k=>{const group=w.items.filter(i=>i.batch===k);return <p key={k}><Link to="/library">{group[0].name} · {group.length} خطة · {new Date(group[0].created).toLocaleString('ar-SA')}</Link></p>})}</section></>}
+ {path==='/bulk-create'&&<Bulk w={w} save={save} notify={notify}/>}
+ {(path==='/library'||calendar)&&<><div className="th-line"><h1>{calendar?'تقويم النشر':'مكتبة المحتوى'} · {list.length}</h1>{box}
+ <button disabled={!list.length} onClick={()=>download({dispatch:false,jobs:list.map(r=>inspect(c,r))})}>تنزيل النتائج المعروضة</button></div>
+ {!list.length&&<section className="th-panel">{calendar?'حدّد تاريخاً لخطة فيديو في المكتبة.':'لا توجد خطط مطابقة.'} <Link to={calendar?'/library':'/bulk-create'}>{calendar?'المكتبة':'إنشاء بالجملة'}</Link></section>}
+ {list.slice(0,view).map(i=>{const j=inspect(c,i);return <article key={i.id} className="th-panel"><div className="th-line"><h2>{i.name} · {i.input.key}</h2><small>{statusText[i.status]} · {j.seconds}s</small></div>
+ <b dir="ltr">{i.input.skus.map(s=>label(product(s))).join(' + ')}</b>
+ <Details job={j}/>
+ <label>ملاحظات المراجعة<input maxLength={600} value={i.brief} onChange={e=>revise(i.id,{brief:e.target.value})}/></label>
+ <div className="th-tools">{i.status==='review'?<><button className="primary" onClick={()=>revise(i.id,transition(i,'approve'))}>اعتماد الخطة</button><button onClick={()=>revise(i.id,transition(i,'reject'))}>طلب تعديل</button></>:i.status==='revise'?<button onClick={()=>revise(i.id,transition(i,'retry'))}>إعادة للمراجعة</button>:<label>موعد مقترح<input type="date" value={i.date} onChange={e=>revise(i.id,{date:e.target.value})}/></label>}
+ <button onClick={()=>download(j)}>تنزيل الخطة</button>
+ <button onClick={()=>{if(confirm('إزالة هذه الخطة من المكتبة؟'))save({items:w.items.filter(x=>x.id!==i.id)})}}>إزالة</button></div></article>})}
+ {list.length>view&&<button onClick={()=>show(view+20)}>عرض المزيد</button>}</>}
+ {path==='/products'&&<><div className="th-line"><h1>المنتجات · TH6</h1>{box}</div>
+ <ProductForm catalog={c} add={entry=>save({extras:[entry,...(w.extras||[])],batch:{...w.batch,step:0,productFirst:true,products:[...w.batch.products,entry.profile.sku]}})}/>
+ <div className="th-grid">{c.profiles.filter(p=>(label(p)+p.sku).toLowerCase().includes(q.toLowerCase())).map(p=><section key={p.sku} className="th-panel">
+ <Tile p={p}/><b dir="ltr">{label(p)}</b><small>{categories[p.category]} · {p.sku}</small>
+ <details><summary>المواصفات والمراجع</summary><pre dir="ltr">{JSON.stringify({...p.fields,visual:p.visual,assets:p.assets,edition:p.edition},null,2)}</pre></details>
+ <input placeholder="ملاحظة داخلية" value={w.notes[p.sku]||''} onChange={e=>save({notes:{...w.notes,[p.sku]:e.target.value}})}/>
+ <button aria-pressed={w.batch.products.includes(p.sku)} onClick={()=>{save({batch:{...w.batch,step:0,productFirst:true,products:toggle(w.batch.products,p.sku)}})}}>{w.batch.products.includes(p.sku)?'محدد ✓':'إضافة للدفعة'}</button></section>)}</div><Link className="primary" to="/bulk-create">متابعة الاختيار</Link></>}
+ {path==='/brand-settings'&&<section className="th-panel"><h1>هوية العلامة</h1><b>Tree Hut · السعودية</b><p>تظهر المرأة البالغة ضمن حدود الوجه واليدين والساعدين فقط. تبقى قواعد التصوير الخاصة بكل فكرة ضمن القالب.</p>
+ <label>ملاحظات العلامة لملف المراجعة<textarea value={w.brand} maxLength={1800} onChange={e=>save({brand:e.target.value})}/></label></section>}
+ {path==='/settings'&&<section className="th-panel"><h1>الإعدادات والترقيات</h1><b>{APP_BUILD} · TH6.1</b><p>{project||'معاينة محلية'} · {user?.email||'لا يوجد حساب متصل'}</p>
+ <p>تُحفظ المسودات لكل حساب على حدة. نزّل نسخة قبل تبديل الحساب أو تغيير المتصفح. لا تضع مفاتيح أو بيانات سرية في الملاحظات.</p>
+ <div className="th-tools"><button onClick={()=>download(w)}>نسخة احتياطية محلية</button>
+ <label>استيراد نسخة محلية<input type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>4000000)throw Error();const state=readSnapshot(catalog,await f.text());if(confirm('استبدال بيانات هذا المتصفح بالنسخة المختارة؟'))save({...state,revision:w.revision})}catch{notify('تعذر استيراد النسخة. تحقق من بنية الملف وحجمه.')}}}/></label>{user?<button onClick={signOut}>خروج</button>:connected&&<button onClick={enter}>تسجيل الدخول باستخدام Google</button>}</div>
+ {cloudStage&&!connected&&<details open><summary>ربط تطبيق Firebase التجريبي</summary>
+ <p dir="ltr">Treehut Staging KSA · Firebase Web SDK · {location.hostname}</p>
+ <label>معرّف الويب العام (apiKey) لهذا المشروع فقط<input type="password" autoComplete="off" value={web} onChange={e=>setWeb(e.target.value)}/></label>
+ <button disabled={!/^AIza[\w-]{35}$/.test(web)} onClick={()=>{localStorage.setItem('th-staging-web-config',web);location.reload()}}>ربط هذا المتصفح</button></details>}
+ {user&&<button onClick={()=>{const guest=localStorage.getItem('th-stage-v12-local');if(guest&&confirm('نسخ بيانات المعاينة المحلية بدلاً من النسخة الحالية لهذا الحساب في المتصفح؟'))save({...readSnapshot(catalog,guest),revision:w.revision})}}>نسخ المسودة والمكتبة من المعاينة المحلية</button>}
+ {user&&!cloudStage&&<Link to="/workspace">مساحة إدارة البيانات</Link>}
+ <Updates/></section>}
+ {path==='/super-admin'&&<><h1>{admin?'المدير العام':'معاينة التحديثات'}</h1><Updates/><section className="th-panel"><h2>تعليمات ومهارات TH6.1</h2>{Object.entries(skills).map(([k,v])=><details key={k}><summary>{k}</summary><pre dir="ltr">{String(v)}</pre></details>)}</section></>}
+ </div></Catalog.Provider>
+}

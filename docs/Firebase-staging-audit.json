@@ -1,0 +1,12 @@
+{
+  "score": 4,
+  "summary": "Owner-only private draft storage for treehut-staging-ksa. Rules enforce a verified Google identity, the owner email and matching document UID. Creation and updates share field and size limits with monotonic revisions. Listing and deletion are denied. The app reads the signed-in user's workspace without administrative credentials. The rule template uses OWNER_EMAIL in place of the console value. This assessment covers only hosted staging.",
+  "findings": [
+    {
+      "check": "Type safety of nested draft content",
+      "severity": "minor",
+      "issue": "The rules check payload type and length. They cannot validate the internal JSON structure of a user's own saved draft.",
+      "recommendation": "Validate the snapshot on restore, keep backup exports and never use a restored object to confer authority or submit a paid job."
+    }
+  ]
+}

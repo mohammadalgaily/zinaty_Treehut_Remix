@@ -19,6 +19,13 @@ service cloud.firestore {
     function authored() { return member() && resource.data.authorId == request.auth.uid; }
     function mine() { return member() && request.resource.data.authorId == request.auth.uid; }
     function clean() { return !request.resource.data.keys().hasAny(['apiKey','geminiApiKey','falApiKey','token','credentials','secret']); }
+    match /studioWorkspaces/{uid} {
+      allow get: if owner(uid);
+      allow create,update: if owner(uid) && request.resource.data.keys().hasOnly(['payload','revision']) &&
+         request.resource.data.payload is string && request.resource.data.payload.size() <= 800000 &&
+         request.resource.data.revision is int && ((resource == null && request.resource.data.revision == 1) ||
+         (resource != null && request.resource.data.revision == resource.data.revision + 1));
+    }
     match /users/{uid} {
       allow get: if owner(uid) && resource.data.keys().hasOnly(['uid','displayName','createdAt','preferences']);
       allow create,update: if owner(uid) && request.resource.data.uid == uid &&
