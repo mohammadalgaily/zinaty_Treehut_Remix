@@ -12,7 +12,7 @@ export function plan(catalog,input) {
    return p
  })
  const active=candidate(t,products,input.trial)
- const study=['scoop','stills'].includes(input.trial)
+ const study=['scoop','stills','edge'].includes(input.trial)
  const job=compile(active,study?[{...products[0],visual:textureStudy.behavior}]:products,catalog.assets,{variant,silent})
  return {...job,trial:input.trial||'base',objective:active.objective,success:active.success,reject:active.reject,motionReview:motionReview(job)}
 }

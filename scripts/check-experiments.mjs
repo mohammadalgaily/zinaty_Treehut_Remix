@@ -24,25 +24,26 @@ for(const t of c.templates){
 const engine=createEngine({FAL_KEY:'mock'},async(url,init)=>{
  const body=JSON.parse(init.body)
  assert.equal(url,'https://queue.fal.run/alibaba/happy-wan/reference-to-video')
- assert.equal(body.duration,6)
+ assert.equal(body.duration,body.prompt.includes('12 seconds')?12:6)
  assert.equal(body.resolution,'480p')
  assert.equal(body.reference_image_urls.length,2)
  assert.equal(body.reference_video_urls?.length||0,body.prompt.includes('Video 1')?1:0)
  return Response.json({request_id:'mock-1234'})
 })
 for(const trial of Object.keys(versions))for(const variant of [0,1])for(const silent of [true,false]){
- const id=trial==='lid2'?'C1':'S2'
+ const id=['lid2','clean'].includes(trial)?'C1':trial==='rinse'?'S1':'S2'
  const b={...fresh(),products:[sku],ideas:[id],versions:2,silent}
  const row=assemble(c,b).ready[variant]
  const {input}=stageBatch(c,{...b,overrides:{[row.id]:{trial}}},'audit')[variant]
  const job=plan(c,input)
  assert.equal(job.trial,trial)
- assert.equal(job.seconds,6)
+ assert.equal(job.seconds,trial==='rinse'?12:6)
+ if(trial==='clean')assert(!/softbox/i.test(job.videoPrompt))
  assert(!/[{}]|undefined/.test(job.videoPrompt))
  assert(!filename('../a:b',job,'x').includes('/'))
  assert.equal(job.request.parameters.audio,!silent)
- const donor=['scoop','bounded'].includes(trial)
- assert.equal(quote(job,1).units,donor?8.083333:6)
+ const donor=['scoop','bounded','edge'].includes(trial)
+ assert.equal(quote(job,1).units,donor?8.083333:job.seconds)
  if(trial==='scoop'){
   const control=plan(c,{...input,trial:'stills'})
   assert.equal(job.videoPrompt.replace(/Video 1 — .*?Keep target identity\. /,''),control.videoPrompt)
@@ -76,7 +77,7 @@ console.log('Archive fallback and origin rules passed')
 
 import {trialLabels,activeTrials} from '../src/catalog/trials.mjs'
 import {matches} from '../src/catalog/library.mjs'
-for(const [q,id] of [['S2.1','S2'],['S2.2','S2'],['C1.2','C1'],['S٢.١','S2']]){
+for(const [q,id] of [['S1.1','S1'],['S2.3','S2'],['C1.3','C1'],['S2.1','S2'],['S2.2','S2'],['C1.2','C1'],['S٢.١','S2']]){
  assert.deepEqual(c.templates.filter(t=>matches(q,t,trialLabels(t))).map(t=>t.key),['TH6_'+id+'_HW_R2V'])
 }
 for(const t of c.templates)assert(!activeTrials(t).includes('stills'))
