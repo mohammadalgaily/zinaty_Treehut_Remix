@@ -59,3 +59,9 @@
 .th .th-run figure{font-size:12px;text-align:center}
 .th .th-run video.th-thumb{width:115px;height:105px}
 .th .th-run input[type=file]{max-width:100%}
+
+.th .th-panel input[type=file]{max-width:100%;min-width:0}
+.th .th-panel progress{accent-color:#058462;width:100%}
+.th .th-panel [role=status]:empty{display:none}
+.th .th-panel small,.th .th-panel p{overflow-wrap:anywhere}
+.th .th-choices label:has(input:checked){border-color:#078462;background:#edfbf5}

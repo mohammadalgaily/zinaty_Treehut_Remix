@@ -1,3 +1,4 @@
+import {blocked,restriction,categories} from './library.mjs'
 import {plan,choices} from './planner.mjs'
 
 export function extend(c,extras=[]){
@@ -5,6 +6,7 @@ export function extend(c,extras=[]){
 }
 export function reviewPlan(c,input,refs={}){
  const job=plan(c,input)
+ job.blocked=blocked(c,c.templates.find(t=>t.key===input.key),input.skus)
  for(const [id,meta] of Object.entries(refs)){
   const ref=job.refs.find(r=>r.id===id)
   if(!ref||ref.type!=='reference_image'||!/^([a-f0-9]{64})$/.test(meta.sha256)||meta.bytes>30000000||!meta.size||Math.min(...meta.size)<240||Math.max(...meta.size)>8000)throw Error('INVALID_REFERENCE')
@@ -21,8 +23,8 @@ export function route(c,b){
  return c.templates.filter(t=>t.model===b.model&&t.mode===b.mode)
 }
 // Lock each role to a selected SKU. Never add an unselected companion.
-export function fill(c,t,selected,anchor,index=0){
- const pool=t.slots.map((_,i)=>choices(c,t,i).filter(p=>selected.includes(p.sku)&&(i!==index||!anchor||p.sku===anchor)))
+export function fill(c,t,selected,anchor,index=0,usable=false){
+ const pool=t.slots.map((_,i)=>choices(c,t,i).filter(p=>(!usable||!restriction(t,p,i))&&selected.includes(p.sku)&&(i!==index||!anchor||p.sku===anchor)))
  function walk(row){
   if(row.length===pool.length)return row.map(p=>p.sku)
   for(const p of pool[row.length]){
@@ -31,6 +33,22 @@ export function fill(c,t,selected,anchor,index=0){
   }
  }
  return walk([])
+}
+export function reason(c,t,p){
+ if(restriction(t))return restriction(t)
+ const all=c.profiles.map(x=>x.sku)
+ let why=''
+ for(let i=0;i<t.slots.length;i++){
+  if(!choices(c,t,i).includes(p))continue
+  why=restriction(t,p,i)||why
+  if(fill(c,t,all,p.sku,i,true))return ''
+ }
+ if(why)return why
+ if(t.family==='same'){
+  const missing=t.slots.filter((_,i)=>!choices(c,t,i).some(x=>x.scent===p.scent&&!restriction(t,x,i)))
+  if(missing.length)return 'لا يتوفر بنفس العطر · '+missing.map(s=>categories[s.category]).join(' + ')
+ }
+ return 'لا توجد مجموعة متوافقة لهذا المنتج'
 }
 export function assemble(c,b){
  const templates=route(c,b),rows=[],warnings=[],used=new Set(),counts={}
@@ -41,7 +59,8 @@ export function assemble(c,b){
   used.add(uid)
   counts[t.id]=(counts[t.id]||0)+1
   for(let i=0;i<b.versions;i++){
-   const id=uid+'-'+i,edit=b.overrides[id]||{}
+   const id=uid+'-'+i,stored=b.overrides[id]||{}
+   const edit=stored.skus?.some(s=>!(b.links?.[t.id]||b.products).includes(s))?{}:stored
    const input={key:t.key,skus:edit.skus||skus,variant:i,silent:edit.silent??b.silent}
    const row={id,t,input,excluded:b.skip.includes(id),brief:edit.brief??b.brief}
    row.refs=edit.refs||{};try{row.job=reviewPlan(c,input,row.refs)}catch(e){row.error=e.message}
@@ -50,13 +69,13 @@ export function assemble(c,b){
  }
  if(auto){
   for(const sku of b.products){
-   const available=templates.filter(t=>t.slots.length===1&&fill(c,t,b.products,sku))
+   const available=templates.filter(t=>t.slots.length===1&&fill(c,t,b.products,sku,0,true)&&(!b.focus||b.strategy!=='focus'||t.pillar===b.focus))
    const pillars=new Set()
    for(let n=0;n<b.quantity;n++){
     const score=t=>(pillars.has(t.pillar)?1000:0)+(counts[t.id]||0)*10+(b.strategy==='focus'&&t.pillar!==b.focus?10000:0)
     available.sort((x,y)=>score(x)-score(y))
     const t=available.shift()
-    if(!t){warnings.push(sku+' · '+n+' / '+b.quantity);break}
+    if(!t){warnings.push(c.profiles.find(p=>p.sku===sku)?.fields.PRODUCT_NAME+' · '+(b.focus||'المتاح')+' · '+n+' / '+b.quantity);break}
     add(t,[sku]);pillars.add(t.pillar)
    }
   }
@@ -87,6 +106,7 @@ export function assemble(c,b){
 }
 export function stageBatch(c,b,id){
  const {rows,ready}=assemble(c,b)
+ if(ready.some(r=>r.job.blocked))throw Error('SOURCE_BLOCKED')
  if(!ready.length||rows.some(r=>!r.excluded&&r.error))throw Error('INVALID_ROWS')
  return ready.map(r=>({id:id+'-'+r.id,batch:id,name:b.campaign||'TH6',input:r.input,brief:r.brief,refs:r.refs,
    review:b.review,path:b.productFirst?'product':'template',status:b.mode==='I2V'&&b.review?'review':'planned',date:'',created:Date.now()}))
@@ -108,7 +128,7 @@ export function readSnapshot(c,text){
     !Number.isSafeInteger(w.revision)||w.revision<0)invalid()
  const data=extend(c,w.extras)
  const skus=new Set(data.profiles.map(p=>p.sku))
- if(skus.size!==data.profiles.length||b.products.length>skus.size||b.ideas.length>36||
+ if(skus.size!==data.profiles.length||b.products.length>skus.size||b.ideas.length>new Set(c.templates.map(t=>t.id)).size||
     b.products.some(s=>!skus.has(s))||b.ideas.some(id=>!c.templates.some(t=>t.id===id)))invalid()
  for(const p of data.profiles)if(typeof p.fields?.PRODUCT_NAME!=='string'||typeof p.scent!=='string'||typeof p.visual!=='string')invalid()
  for(const item of w.items){
@@ -129,12 +149,12 @@ export function selectPrimary(b,values){
  return assignments({...b,[b.productFirst?'products':'ideas']:values,links,locked:b.locked||values.length>0})
 }
 export function pair(b,id,values){
- return assignments({...b,links:{...b.links,[id]:values},locked:true})
+ return assignments({...b,links:{...b.links,[id]:values},locked:true,suggestionWarnings:[]})
 }
 export function suggest(c,b){
- const result=assemble(c,{...b,strategy:b.focus?'focus':'mix',links:undefined})
+ const result=assemble(c,{...b,strategy:b.focus?'focus':'mix',links:undefined,skip:[],overrides:{}})
  const links=Object.fromEntries(b.products.map(s=>[s,result.ready.filter(r=>r.input.skus[0]===s&&r.input.variant===0).map(r=>r.t.id)]))
- return assignments({...b,links,locked:true,strategy:'manual'})
+ return assignments({...b,links,locked:true,strategy:'manual',skip:[],overrides:{},suggestionWarnings:result.warnings})
 }
 export function compareRoute(c,b,change){
  const original=route(c,b),target=route(c,{...b,...change})

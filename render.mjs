@@ -70,6 +70,7 @@ export function createEngine(env,fetcher=fetch){
   requireOK(['agent','still','video','poll'].includes(action),'BAD_ACTION')
   requireOK(Array.isArray(extras)&&extras.length<=4&&extras.every(e=>!catalog.profiles.some(p=>p.sku===e.profile.sku)&&Object.keys(e.files).every(k=>k.startsWith('local-'))),'EXTRAS')
   const job=reviewPlan(extend(catalog,extras),input,refs)
+  if(action!=='poll')requireOK(!job.blocked,'SOURCE_BLOCKED')
   const {model,mode,request}=job
   const textOnly=action==='agent',still=action==='still'
   requireOK(typeof note==='string'&&note.length<=1300&&typeof brief==='string'&&brief.length<=3000,'BRIEF')

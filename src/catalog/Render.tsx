@@ -12,9 +12,14 @@ async function call(body){
 }
 export function MediaProvider({uid,children}){
  const [revision,set]=useState(0),[status,report]=useState<any>({})
- function check(){
+ const ticket=React.useRef(0)
+ async function check(){
+  const id=++ticket.current
   if(!uid)return
-  call({action:'status'}).then(report).catch(e=>report({error:e.message}))
+  report({checking:true})
+  const result=await call({action:'status'}).catch(e=>({error:e.message}))
+  if(id===ticket.current)report({...result,time:new Date().toLocaleTimeString('ar-SA'),id})
+
  }
  useEffect(()=>{report({});check()},[uid])
  return <Media.Provider key={uid||'guest'} value={{uid,revision,refresh:()=>set(n=>n+1),check,status}}>{children}</Media.Provider>
@@ -24,18 +29,42 @@ export function Connection(){
  return <section><b>اتصال خادم الاختبار</b>
  {!uid?<p>سجّل الدخول واحفظ مساحة العمل سحابياً</p>:<>
  <p>{a?'Gemini · '+(a.agent?'مفتاح متاح':'أضف GEMINI_API_KEY')+' | fal · '+(a.HW?'مفتاح متاح':'أضف FAL_KEY'):status.error||'جارٍ التحقق'}</p>
- <button onClick={check}>فحص الإعدادات دون توليد</button><small>أضف المفاتيح في أسرار الخادم فقط. الفحص لا يتحقق من الرصيد.</small></>}</section>
+ <button disabled={status.checking} onClick={check}>{status.checking?'جارٍ فحص الخادم…':'فحص الإعدادات دون توليد'}</button>
+ <p role="status" aria-live="polite">{status.checking?'جارٍ التحقق…':status.time&&((a?'اكتمل فحص الإعدادات':'فشل الفحص')+' · '+status.time+' · #'+status.id)}</p>
+ <small>وجود المفتاح لا يؤكد صلاحيته أو تفعيل الفوترة.</small><small>أضف المفاتيح في أسرار الخادم فقط. الفحص لا يتحقق من الرصيد.</small></>}</section>
 }
 export function MediaImport(){
- const {refresh,uid,revision}=useContext(Media),[msg,set]=useState(''),[n,count]=useState(0)
+ const {refresh,uid,revision}=useContext(Media)
+ const [msg,set]=useState(''),[n,count]=useState<number|null>(null)
+ const [file,pick]=useState<File|null>(null),[busy,lock]=useState(false),[progress,step]=useState(0)
+ const input=React.useRef<HTMLInputElement>(null)
  const assets=Object.values(base.assets)
- useEffect(()=>{if(uid)Promise.all(assets.map(a=>cache(a.sha256,undefined,uid).then(Boolean))).then(r=>count(r.filter(Boolean).length)).catch(()=>set('تعذر فتح التخزين المحلي'))},[uid,revision])
+ useEffect(()=>{
+  let current=true
+  if(uid)Promise.all(assets.map(a=>cache(a.sha256,undefined,uid).then(Boolean))).then(r=>{
+   if(current)count(r.filter(Boolean).length)
+  }).catch(()=>{if(current)set('تعذر فتح التخزين المحلي')})
+  return ()=>{current=false}
+ },[uid,revision])
  if(!uid)return null
- return <details className="th-panel" open={n!==assets.length}><summary>مراجع المنتجات على هذا المتصفح · {n} / {assets.length}</summary>
- <label>استيراد TH6-staging.thpack<input type="file" accept=".thpack" onChange={async e=>{
- const f=e.target.files?.[0];e.target.value='';if(!f)return
- try{set('جارٍ مطابقة البصمات');await importPack(f,base.assets,k=>set(String(k)));set('تم التحقق والحفظ');refresh()}catch(e){set(e.message)}
- }}/></label><span role="status">{msg}</span><p>الملفات والنتائج محلية لهذا الحساب. تُرسل المراجع المطلوبة فقط عند تأكيد التوليد.</p></details>
+ async function submit(){
+  if(!file||busy)return
+  lock(true);step(0);set('جارٍ مطابقة البصمات…')
+  try{
+   const total=await importPack(file,base.assets,k=>{step(k);set('جارٍ الحفظ · '+k+' / '+assets.length)})
+   count(total);set('✓ تم التحقق من '+total+' مرجعاً وحفظها في هذا المتصفح')
+   pick(null);if(input.current)input.current.value=''
+  }catch(e){set('فشل الاستيراد · '+e.message)}
+  finally{lock(false);refresh()}
+ }
+ return <section className="th-panel">
+ <strong>مراجع المنتجات على هذا المتصفح · {n===null?'…':n} / {assets.length}</strong>
+ <small>{n===null?'جارٍ فحص الملفات المحلية':n===assets.length?'✓ المكتبة مكتملة لهذا الحساب. لا حاجة لإعادة الاستيراد.':'المتبقي من المكتبة الأساسية · '+(assets.length-n)}</small>
+ <div className="th-tools"><label>اختيار TH6-staging.thpack<input ref={input} type="file" accept=".thpack" disabled={busy} onChange={e=>{pick(e.target.files?.[0]||null);set('')}}/></label>
+ <button className="primary" disabled={!file||busy} onClick={submit}>{busy?'جارٍ الاستيراد…':'استيراد المراجع'}</button></div>
+ {busy&&<progress max={assets.length} value={progress}/>}
+ <p role="status" aria-live="polite">{msg||(file?'اضغط «استيراد المراجع» لإتمام الحفظ':'')}</p>
+ <small>الملفات محلية لهذا الحساب والمتصفح. مطابقة البصمات لا تعني اعتماد حقوق الاستخدام.</small></section>
 }
 function Preview({blob,big=false}){
  const [url,set]=useState('')
@@ -58,6 +87,7 @@ async function opening(blob){
 export function Run(props){
  const {uid}=useContext(Media)
  if(!uid)return <p>سجّل الدخول للتنفيذ</p>
+ if(props.job.blocked&&props.item.status!=='planned')return <p role="alert">موقوف · {props.job.blocked}</p>
  if(props.item.status!=='planned')return <p>اعتمد النص أولاً لفتح التنفيذ</p>
  const {item,job,brand}=props
  const signature=JSON.stringify([uid,item.id,item.input,item.brief,brand,job.imagePrompt,job.videoPrompt,job.refs.map(r=>r.sha256)])
@@ -98,9 +128,11 @@ function Session({item,job,catalog,brand,ask,signature}){
  <b>{job.model} · {job.mode} · {job.seconds}s {job.model==='HW'?' · fal 480p':''}</b>
  <div className="th-tools">{job.refs.map(r=><figure key={r.alias}><Thumb hash={r.sha256}/><figcaption>{r.alias} · {r.role}</figcaption>
  {missing.includes(r.id)&&<label>مرجع مفقود<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)work(async()=>{await remember(r.sha256,f);refresh()})}}/></label>}</figure>)}</div>
+ {!done&&<small>تحقق من الإصدار والحقوق قبل الإرسال. موافقة هذه المهمة لا تغيّر اعتماد المكتبة.</small>}
  {item.brief&&<p>{item.brief}</p>}
  {state.note&&<p dir="auto">{state.note==='KEEP'?'النص الأصلي دون إضافات':state.note}</p>}
- {!done&&<>
+ {!done&&job.blocked&&<p role="alert" className="th-alert">موقوف · {job.blocked}</p>}
+ {!done&&!job.blocked&&<>
  {(!a[job.model]||!a.agent)&&<div>{status.error||(!a[job.model]&&job.model!=='OM'?'FAL_KEY':'GEMINI_API_KEY')} · الإعدادات <button onClick={check}>إعادة الفحص</button></div>}
  {!state.ready?<div className="th-tools"><button disabled={!a.agent} onClick={()=>execute('agent')}>تشغيل الوكيل · Gemini</button>
  {state.note&&<button onClick={()=>work(()=>update({...state,ready:true}))}>اعتماد توجيه الوكيل</button>}
@@ -113,7 +145,7 @@ function Session({item,job,catalog,brand,ask,signature}){
  <button onClick={()=>work(()=>update({ready:true,note:state.note}))}>رفض الصورة</button></div>}</>}
  </>}</>}
  {state.frame&&<Preview blob={state.frame} big/>}
- {!done&&state.ready&&<button className="primary" disabled={!a[job.model]||(frame?!state.approved||state.hash!==state.approved:!!missing.length)} onClick={()=>execute('video')}>توليد فيديو واحد · مدفوع</button>}
+ {!done&&!job.blocked&&state.ready&&<button className="primary" disabled={!a[job.model]||(frame?!state.approved||state.hash!==state.approved:!!missing.length)} onClick={()=>execute('video')}>توليد فيديو واحد · مدفوع</button>}
  {state.task&&<small dir="ltr">{state.task}</small>}
  {state.task&&!state.video&&<button onClick={()=>execute('poll')}>التحقق من نتيجة الفيديو</button>}
  {state.video&&<><video controls className="th-output" src={state.video}/><a href={state.video} target="_blank" rel="noreferrer" download="treehut.mp4">حفظ الفيديو قبل انتهاء الرابط</a></>}
