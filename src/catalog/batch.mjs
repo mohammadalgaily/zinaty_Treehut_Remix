@@ -61,7 +61,7 @@ export function assemble(c,b){
   for(let i=0;i<b.versions;i++){
    const id=uid+'-'+i,stored=b.overrides[id]||{}
    const edit=stored.skus?.some(s=>!(b.links?.[t.id]||b.products).includes(s))?{}:stored
-   const input={key:t.key,skus:edit.skus||skus,variant:i,silent:edit.silent??b.silent}
+   const input={key:t.key,skus:edit.skus||skus,variant:i,silent:edit.silent??b.silent,...(edit.trial?{trial:edit.trial}:{})}
    const row={id,t,input,excluded:b.skip.includes(id),brief:edit.brief??b.brief}
    row.refs=edit.refs||{};try{row.job=reviewPlan(c,input,row.refs)}catch(e){row.error=e.message}
    rows.push(row)
@@ -100,7 +100,7 @@ export function assemble(c,b){
  const ready=rows.filter(r=>!r.excluded&&r.job)
  const included=new Set(ready.flatMap(r=>r.input.skus))
  for(const sku of b.products)if(!included.has(sku))warnings.push(sku+' · لم يُربط بقالب متوافق')
- const seconds=ready.reduce((a,r)=>a+r.t.seconds,0)
+ const seconds=ready.reduce((a,r)=>a+(r.job?.seconds??r.t.seconds),0)
  const rate=b.rates[b.model]
  return {rows,ready,warnings,seconds,cost:rate&&Number(rate)>0?seconds*Number(rate):null}
 }
@@ -109,7 +109,7 @@ export function stageBatch(c,b,id){
  if(ready.some(r=>r.job.blocked))throw Error('SOURCE_BLOCKED')
  if(!ready.length||rows.some(r=>!r.excluded&&r.error))throw Error('INVALID_ROWS')
  return ready.map(r=>({id:id+'-'+r.id,batch:id,name:b.campaign||'TH6',input:r.input,brief:r.brief,refs:r.refs,
-   review:b.review,path:b.productFirst?'product':'template',status:b.mode==='I2V'&&b.review?'review':'planned',date:'',created:Date.now()}))
+   rate:b.rates[b.model]||'',review:b.review,path:b.productFirst?'product':'template',status:b.mode==='I2V'&&b.review?'review':'planned',date:'',created:Date.now()}))
 }
 export function transition(item,event){
  const next={review:{approve:'planned',reject:'revise'},revise:{retry:'review'},planned:{retry:'planned'}}[item.status]?.[event]

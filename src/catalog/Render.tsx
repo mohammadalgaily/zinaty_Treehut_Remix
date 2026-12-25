@@ -1,15 +1,9 @@
 import React,{useState,useContext,useEffect,createContext} from 'react'
-import {apiFetch} from '../lib/apiFetch'
+import {Archive,Monitor,call,record,useResult,checkResult} from './History'
 import {cache,digest,readData,importPack,remember} from './media'
 import base from './catalog.json'
 export {remember}
 const Media=createContext<any>({})
-async function call(body){
- const r=await apiFetch('/api/th6/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- const data=await r.json().catch(()=>({error:'HTTP '+r.status}))
- if(!r.ok||data.error)throw Error(data.error||'HTTP '+r.status)
- return data
-}
 export function MediaProvider({uid,children}){
  const [revision,set]=useState(0),[status,report]=useState<any>({})
  const ticket=React.useRef(0)
@@ -22,7 +16,7 @@ export function MediaProvider({uid,children}){
 
  }
  useEffect(()=>{report({});check()},[uid])
- return <Media.Provider key={uid||'guest'} value={{uid,revision,refresh:()=>set(n=>n+1),check,status}}>{children}</Media.Provider>
+ return <Media.Provider key={uid||'guest'} value={{uid,revision,refresh:()=>set(n=>n+1),check,status}}><Monitor uid={uid}/>{children}</Media.Provider>
 }
 export function Connection(){
  const {uid,status,check}=useContext(Media),a=status.available
@@ -99,9 +93,15 @@ function Session({item,job,catalog,brand,ask,signature}){
  const frame=job.mode==='I2V',a=status.available||{}
  useEffect(()=>{digest(new Blob([signature])).then(async k=>{saveKey('run:'+k);set(await cache('run:'+k,undefined,uid)||{})}).catch(()=>say('تعذر فتح التخزين المحلي'))},[])
  useEffect(()=>{Promise.all(job.refs.map(async r=>await cache(r.sha256,undefined,uid)?null:r.id)).then(ids=>mark(ids.filter(Boolean))).catch(()=>say('تعذر فتح المراجع'))},[revision])
+   const extras=catalog.profiles.filter(p=>item.input.skus.includes(p.sku)&&!base.profiles.some(x=>x.sku===p.sku)).map(profile=>({profile,files:Object.fromEntries(Object.entries(catalog.assets).filter(([k])=>Object.values(profile.assets).includes(k)))}))
+ const row=useResult(uid,key,set)
+ useEffect(()=>{
+  if(!key||!state||(!state.task&&!state.video)||row)return
+  record(uid,key,item,job,state,extras).catch(()=>say('تعذر حفظ سجل المهمة. احتفظ بمعرّف الطلب.'))
+ },[key,state?.task,state?.video,row])
  if(!state)return <p>{msg||'تحميل'}</p>
  async function update(next){
-  set(next);await cache(key,next,uid)
+  set(next);await cache(key,next,uid);if(next.task||next.video)await record(uid,key,item,job,next,extras)
  }
  async function work(fn){
   if(busy)return
@@ -110,16 +110,16 @@ function Session({item,job,catalog,brand,ask,signature}){
  }
  function execute(action){
   return work(async()=>{
+   if(action==='poll'&&row)return checkResult(uid,key,true)
    const poll=action==='poll',agent=action==='agent',video=action==='video',useFrame=video&&frame
    if(!poll&&!await ask(agent?'إرسال النص وتفضيلات الحملة إلى وكيل Gemini؟ قد تُحسب تكلفة.':
    'أؤكد مطابقة المنتج والإصدار وحقوق إرسال الوسائط إلى '+(video&&job.model!=='OM'?'fal.ai':'Google')+' وأوافق على تكلفة '+(video?'فيديو واحد · '+job.seconds+' ثوانٍ'+(job.model==='HW'?' · 480p + مدة المقاطع المرجعية إن وجدت':''):'صورة واحدة')+'؟'))return
-   const extras=catalog.profiles.filter(p=>item.input.skus.includes(p.sku)&&!base.profiles.some(x=>x.sku===p.sku)).map(profile=>({profile,files:Object.fromEntries(Object.entries(catalog.assets).filter(([k])=>Object.values(profile.assets).includes(k)))}))
    const media=poll||agent?[]:useFrame?[await readData(state.frame)]:await Promise.all(job.refs.map(async r=>readData(await cache(r.sha256,undefined,uid))))
    if(media.reduce((s,v)=>s+v.length,0)>31000000)throw Error('المراجع أكبر من حد النقل')
    const result=await call({action,input:item.input,refs:item.refs,extras,media,brief:[brand,item.brief].join('\n').slice(0,3000),note:state.note||'',approved:state.approved,attempt:crypto.randomUUID(),confirmed:true,rights:true,task:state.task})
    if(agent)return update({note:result.note})
    if(action==='still')return update({...state,...await opening(await (await fetch(result.url)).blob())})
-   if(result.task){say('قيد المعالجة · تحقق لاحقاً دون طلب جديد');return update({...state,task:result.task})}
+   if(result.task){say('تم إرسال الطلب مرة واحدة');return update({...state,task:result.task})}
    await update({...state,video:result.url})
   })
  }
@@ -133,8 +133,8 @@ function Session({item,job,catalog,brand,ask,signature}){
  {state.note&&<p dir="auto">{state.note==='KEEP'?'النص الأصلي دون إضافات':state.note}</p>}
  {!done&&job.blocked&&<p role="alert" className="th-alert">موقوف · {job.blocked}</p>}
  {!done&&!job.blocked&&<>
- {(!a[job.model]||!a.agent)&&<div>{status.error||(!a[job.model]&&job.model!=='OM'?'FAL_KEY':'GEMINI_API_KEY')} · الإعدادات <button onClick={check}>إعادة الفحص</button></div>}
- {!state.ready?<div className="th-tools"><button disabled={!a.agent} onClick={()=>execute('agent')}>تشغيل الوكيل · Gemini</button>
+ {(!a[job.model]||!a.agent)&&<div>{status.error||(!a[job.model]&&job.model!=='OM'?'FAL_KEY':'GEMINI_API_KEY')} · الإعدادات <button onClick={check}>إعادة الفحص</button>{a[job.model]&&!a.agent&&job.mode==='R2V'&&<small>يمكن استخدام نص القالب مباشرة دون Gemini.</small>}</div>}
+ {!state.ready?<div className="th-tools">{job.trial==='base'&&<button disabled={!a.agent} onClick={()=>execute('agent')}>تشغيل الوكيل · Gemini</button>}
  {state.note&&<button onClick={()=>work(()=>update({...state,ready:true}))}>اعتماد توجيه الوكيل</button>}
  <button onClick={()=>work(()=>update({ready:true,note:'KEEP'}))}>استخدام نص القالب دون وكيل</button></div>:<>
  <button onClick={()=>work(async()=>{if(await ask('العودة للنص وإلغاء اعتماد الصورة؟'))await update({})})}>تعديل التوجيه</button>
@@ -147,7 +147,8 @@ function Session({item,job,catalog,brand,ask,signature}){
  {state.frame&&<Preview blob={state.frame} big/>}
  {!done&&!job.blocked&&state.ready&&<button className="primary" disabled={!a[job.model]||(frame?!state.approved||state.hash!==state.approved:!!missing.length)} onClick={()=>execute('video')}>توليد فيديو واحد · مدفوع</button>}
  {state.task&&<small dir="ltr">{state.task}</small>}
- {state.task&&!state.video&&<button onClick={()=>execute('poll')}>التحقق من نتيجة الفيديو</button>}
- {state.video&&<><video controls className="th-output" src={state.video}/><a href={state.video} target="_blank" rel="noreferrer" download="treehut.mp4">حفظ الفيديو قبل انتهاء الرابط</a></>}
+ {row&&<Archive uid={uid} row={row}/>}
+ {!row&&state.task&&!state.video&&<button onClick={()=>execute('poll')}>التحقق من نتيجة الفيديو</button>}
+ {state.video&&row?.stage!=='saved'&&<><video controls className="th-output" src={state.video}/><a href={state.video} target="_blank" rel="noreferrer" download="treehut.mp4">حفظ الفيديو قبل انتهاء الرابط</a></>}
  </fieldset><p role="status">{busy?'جارٍ التنفيذ…':msg}</p></div>
 }

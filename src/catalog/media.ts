@@ -53,3 +53,12 @@ export async function importPack(file:File,assets:any,progress:(count:number)=>v
  for(const [hash,blob] of verified){await cache(hash,blob,uid);progress(++completed)}
  return completed
 }
+
+export async function historyKeys(uid:string):Promise<string[]>{
+ const db=await open(),prefix=uid+':history:'
+ return new Promise((resolve,reject)=>{
+  const r=db.transaction('files').objectStore('files').getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff'))
+  r.onsuccess=()=>resolve(r.result.map(k=>String(k).slice(uid.length+1)))
+  r.onerror=()=>reject(r.error)
+ })
+}

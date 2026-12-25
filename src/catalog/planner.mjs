@@ -1,8 +1,9 @@
+import {candidate,textureStudy,motionReview} from './trials.mjs'
 import {compile} from './runtime.mjs'
 export const providers={OM:'Gemini Omni Flash 1.2', SD:'Seedance 2.5', HW:'HappyWan'}
 export function plan(catalog,input) {
  const {key,skus,variant=0,silent=false}=input
- if(Object.keys(input).some(k=>!['key','skus','variant','silent'].includes(k))||typeof silent!=='boolean'||!Array.isArray(skus)||skus.length>4)throw Error('INVALID_SELECTION')
+ if(Object.keys(input).some(k=>!['key','skus','variant','silent','trial'].includes(k))||typeof silent!=='boolean'||!Array.isArray(skus)||skus.length>4)throw Error('INVALID_SELECTION')
  const t=catalog.templates.find(t=>t.key===key)
  if(!t||skus.length!==t.slots.length)throw Error('TEMPLATE_OR_SLOTS')
  const products=skus.map((s,i)=>{
@@ -10,7 +11,10 @@ export function plan(catalog,input) {
    if(!p||p.category!==t.slots[i].category||p.hardware!==t.slots[i].hardware)throw Error('PRODUCT_MISMATCH')
    return p
  })
- return compile(t,products,catalog.assets,{variant,silent})
+ const active=candidate(t,products,input.trial)
+ const study=['scoop','stills'].includes(input.trial)
+ const job=compile(active,study?[{...products[0],visual:textureStudy.behavior}]:products,catalog.assets,{variant,silent})
+ return {...job,trial:input.trial||'base',objective:active.objective,success:active.success,reject:active.reject,motionReview:motionReview(job)}
 }
 export function choices(catalog,t,i){
  const s=t.slots[i]
