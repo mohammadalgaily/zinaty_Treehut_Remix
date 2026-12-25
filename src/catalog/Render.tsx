@@ -148,6 +148,7 @@ function Session({item,job,catalog,brand,ask,signature}){
  {!done&&!job.blocked&&state.ready&&<button className="primary" disabled={!a[job.model]||(frame?!state.approved||state.hash!==state.approved:!!missing.length)} onClick={()=>execute('video')}>توليد فيديو واحد · مدفوع</button>}
  {state.task&&<small dir="ltr">{state.task}</small>}
  {row&&<Archive uid={uid} row={row}/>}
+ {row?.stage==='saved'&&state.video?.startsWith('https://')&&<a href={state.video} target="_blank" rel="noreferrer">فتح نسخة المزود المؤقتة</a>}
  {!row&&state.task&&!state.video&&<button onClick={()=>execute('poll')}>التحقق من نتيجة الفيديو</button>}
  {state.video&&row?.stage!=='saved'&&<><video controls className="th-output" src={state.video}/><a href={state.video} target="_blank" rel="noreferrer" download="treehut.mp4">حفظ الفيديو قبل انتهاء الرابط</a></>}
  </fieldset><p role="status">{busy?'جارٍ التنفيذ…':msg}</p></div>

@@ -1,5 +1,5 @@
 import {History} from './History'
-import {optionsFor,versions,textureStudy,quote} from './trials.mjs'
+import {activeTrials as optionsFor,versions,textureStudy,quote,trialLabels} from './trials.mjs'
 import React,{useState,useEffect,useMemo} from 'react'
 import {Link,useNavigate,useLocation} from 'react-router-dom'
 import {useAuth} from '../lib/AuthContext'
@@ -96,7 +96,7 @@ function Picker({kind,b,patch,options}){
  const isP=kind==='products', [q,search]=useState(''),[cat,filter]=useState(''),[pillar,focus]=useState('')
  const list=isP?c.profiles:options
  const key=v=>isP?v.sku:v.id
- const shown=list.filter(v=>(!cat||cat===v.category)&&(!pillar||pillar===v.pillar)&&matches(q,v))
+ const shown=list.filter(v=>(!cat||cat===v.category)&&(!pillar||pillar===v.pillar)&&matches(q,v,isP?'':trialLabels(v)))
  const unavailable=v=>isP?'':restriction(v)||(!c.profiles.some(p=>!reason(c,v,p))?'لا توجد منتجات متوافقة':'')
  const selected=b[kind],ids=shown.filter(v=>!unavailable(v)).map(key)
  const update=v=>patch(selectPrimary(b,v))
@@ -114,6 +114,7 @@ function Picker({kind,b,patch,options}){
  <input type="checkbox" disabled={!on&&!!unavailable(v)} checked={on} onChange={()=>update(toggle(selected,id))}/>
  {isP&&<Thumb hash={c.assets[v.assets.front].sha256}/>}<Tile p={isP?v:null} t={isP?null:v}/><span><b dir="ltr">{isP?label(v):v.name}</b><small>{categories[v.category]} · {isP?id:v.pillar+' · '+v.seconds+'s'}</small></span>
  </label>{!isP&&<small dir="ltr">{v.key}</small>}
+ {!isP&&trialLabels(v)&&<aside><strong>تجارب Strawberry</strong>{optionsFor(v).map(k=><div key={k}><bdi>{versions[k]}</bdi></div>)}<small>حدّد القالب واربط مقشر الفراولة، ثم اختر النسخة في الخطوة ٣ «المراجعة». يبقى الأصل محدداً حتى تغيّره.</small></aside>}
  {unavailable(v)&&<p className="th-alert">موقوف · {unavailable(v)}</p>}
  {on&&!unavailable(v)&&<Assignment id={id} b={b} patch={patch} v={v} options={options}/>}<details><summary>{isP?'ملف المنتج':v.slots.length>1?'مجموعة من '+v.slots.length+' منتجات':'معاينة الفكرة'}</summary>
  <p dir="ltr">{isP?v.visual:v.objective}</p>{!isP&&<><p>{v.slots.map(s=>categories[s.category]).join(' + ')} · {v.family==='same'?'نفس العطر':v.family==='different'?'عطور مختلفة':'أي عطر'}</p>{v.beats.map(a=><p dir="ltr" key={a.start}>{a.start}–{a.end}s · {a.action}</p>)}</>}</details></div>
@@ -269,7 +270,7 @@ export default function Workspace(){
  const revise=(id,changes)=>save({items:w.items.map(x=>x.id===id?{...x,...changes}:x)})
  const calendar=path==='/calendar'
  const template=i=>c.templates.find(t=>t.key===i.input.key)
- const list=w.items.filter(i=>(!calendar||i.date)&&(matches(q,template(i),i.name)||i.input.skus.some(s=>matches(q,product(s),i.name))))
+ const list=w.items.filter(i=>(!calendar||i.date)&&(matches(q,template(i),[i.name,versions[i.input.trial]].join(' '))||i.input.skus.some(s=>matches(q,product(s),i.name))))
  if(calendar)list.sort((a,b)=>a.date.localeCompare(b.date))
  const [view,show]=useState(20)
  const box=<div className="th-tools"><input type="search" value={q} placeholder="اسم أو رمز أو فئة" onChange={e=>search(e.target.value)}/>{q&&<button onClick={()=>search('')}>مسح البحث</button>}</div>

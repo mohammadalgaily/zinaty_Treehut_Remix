@@ -3,7 +3,7 @@ export const versions={
  lid2:'C1.2 · نقرتان وكشف القوام · 6 ث',
  bounded:'S2.1 · تحديد ارتفاع الرفعة فقط · 6 ث',
  scoop:'S2.2 · رفع قصير من أسفل وقطع · D1 · 6 ث',
- stills:'S2.2 · نفس الحركة بصورتين فقط · 6 ث'
+ stills:'S2.2 · أرشيف المقارنة بصورتين فقط · 6 ث'
 }
 export const textureStudy={
  sku:'075371002687',status:'Unverified motion hypothesis · Strawberry only',
@@ -18,6 +18,9 @@ export function optionsFor(t,skus){
  return t.id==='S2'?['bounded','scoop','stills']:t.id==='C1'?['lid2']:[]
 }
 const beat=(start,end,action)=>({start,end,action})
+// Keep legacy jobs replayable without offering the no-motion control for new plans.
+export const activeTrials=(t,skus=[textureStudy.sku])=>optionsFor(t,skus).filter(k=>k!=='stills')
+export const trialLabels=t=>activeTrials(t).map(k=>versions[k]).join(' · ')
 export function candidate(t,products,trial){
  if(trial===undefined)return t
  if(!optionsFor(t,products.map(p=>p.sku)).includes(trial))throw Error('INCOMPATIBLE_TRIAL')

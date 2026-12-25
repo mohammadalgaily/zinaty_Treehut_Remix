@@ -69,7 +69,7 @@ export async function checkResult(uid,key,manual=false){
    row.error=state.video?'تعذّر الحفظ التلقائي. استخدم رابط الفيديو أو أعد الحفظ.':e.message
    row.stage='paused'
   }
-  await cache(k,row,uid);signal(uid,key)
+  row.checked=Date.now();await cache(k,row,uid);signal(uid,key)
  }finally{inflight.delete(id)}
 }
 export function Monitor({uid}){
@@ -117,9 +117,10 @@ export function Archive({uid,row}){
   return ()=>{live=false;if(src)URL.revokeObjectURL(src)}
  },[uid,row.key,row.stage])
  return <div><b>{({pending:'متابعة تلقائية أثناء فتح التطبيق',fetch:'جارٍ حفظ النتيجة',saved:'✓ محفوظ محلياً',paused:'توقفت المتابعة التلقائية'})[row.stage]}</b>
+ {row.checked&&row.stage==="pending"&&<small>آخر فحص تلقائي أو يدوي · {new Date(row.checked).toLocaleTimeString()} · المحاولة {row.tries} من 60</small>}
  {row.error&&<p role="alert">{row.error}</p>}
  {url&&<><video controls preload="metadata" className="th-output" src={url}/><a href={url} download={row.file}>تنزيل · {row.file}</a></>}
- {row.stage!=='saved'&&<button onClick={async()=>{say('جارٍ التحقق…');try{await checkResult(uid,row.key,true);say('تم الفحص · '+new Date().toLocaleTimeString())}catch{say('تعذّر الفحص')}}}>{row.error&&row.error.startsWith('تعذّر الحفظ')?'إعادة الحفظ':'التحقق من نتيجة الفيديو'}</button>}
+ {row.stage!=='saved'&&<button onClick={async()=>{say('جارٍ التحقق…');try{await checkResult(uid,row.key,true);say('')}catch{say('تعذّر الفحص')}}}>{row.error&&row.error.startsWith('تعذّر الحفظ')?'إعادة الحفظ':'التحقق من نتيجة الفيديو'}</button>}
  <small role="status">{msg}</small></div>
 }
 const fields=['الجذب','هوية المنتج','الحركة','النهاية','التميّز']

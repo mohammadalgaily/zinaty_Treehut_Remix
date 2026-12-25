@@ -73,3 +73,10 @@ for(const host of ['v3b.fal.media','example.com']){
  else assert.equal((await engine(poll,'test')).url,'data:video/mp4;base64,'+bytes.toString('base64'))
 }
 console.log('Archive fallback and origin rules passed')
+
+import {trialLabels,activeTrials} from '../src/catalog/trials.mjs'
+import {matches} from '../src/catalog/library.mjs'
+for(const [q,id] of [['S2.1','S2'],['S2.2','S2'],['C1.2','C1'],['S٢.١','S2']]){
+ assert.deepEqual(c.templates.filter(t=>matches(q,t,trialLabels(t))).map(t=>t.key),['TH6_'+id+'_HW_R2V'])
+}
+for(const t of c.templates)assert(!activeTrials(t).includes('stills'))
